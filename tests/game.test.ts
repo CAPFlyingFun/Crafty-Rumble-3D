@@ -23,5 +23,9 @@ let victim=m.player.parts.find(p=>p.active&&p.cell.id!=='core');assert(victim);
 m.damage(m.player,victim,9999);assert.equal(victim.active,false);assert(m.debris.length>0);assert.equal(connected(m.player.active.map(p=>p.cell)).size,m.player.active.length);
 let old=m.terrain.at(0);assert(m.terrain.carve(0));assert(m.terrain.at(0)<old);
 for(let i=0;i<60*121&&!m.result;i++)m.tick(STEP);assert(m.result);console.log('result',m.result,m.time,m.damageEvents);m.dispose();
+// Battle AI (ai.ts): auto vs auto must keep fighting (back off + charge) — damage may not go flat after the first clash.
+{const a=new Match(STARTER,{});for(let i=0;i<60*60&&!a.result;i++)a.tick(STEP);const half=a.damageEvents,hp=a.player.remaining+a.enemy.remaining;
+for(let i=0;i<60*61&&!a.result;i++)a.tick(STEP);console.log('AI second half',{events:a.damageEvents-half,hpLost:+(hp-a.player.remaining-a.enemy.remaining).toFixed(3),result:a.result});
+assert(a.damageEvents-half>=10,'Auto vs auto keeps dealing damage in the second half of the match');assert(hp-a.player.remaining-a.enemy.remaining>0.05,'Second-half damage is more than a scratch');a.dispose()}
 let other=new Match(STARTER,{});other.auto=false;other.input={drive:-1,tool:false,boost:false};const x=other.player.x;for(let i=0;i<60*3;i++)other.tick(STEP);assert(other.player.x<x-.25,'Reverse manual drive');other.dispose();
 assert.equal(fresh().credits,300);console.log('PASS: connected construction, stats, progression, 120s match, energy, core outcomes, autonomous contact, detachable parts, dirt carving, manual reverse');

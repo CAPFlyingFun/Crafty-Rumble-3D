@@ -24,6 +24,7 @@ import {
   HIT_MARK_SECONDS,
   type HitMark,
 } from './combat';
+import { think } from './ai';
 export const MATCH_SECONDS = 120,
   STEP = 1 / 60;
 export interface Input {
@@ -545,13 +546,12 @@ export class Match {
       });
     return pairs;
   }
-  ai(rover: Rover, other: Rover): Input {
-    const dx = other.x - rover.x;
-    return {
-      drive: Math.abs(dx) > 1.65 ? Math.sign(dx) : Math.sign(dx) * 0.52,
-      tool: true,
-      boost: Math.abs(dx) > 5 && rover.energy > 35,
-    };
+  /**
+   * Battle AI for one machine (the rival, or the player when Auto is on).
+   * The real brain lives in ai.ts: charge in, fight with the tool, back off and charge again.
+   */
+  ai(rover: Rover, other: Rover, dt = STEP): Input {
+    return think(rover, other, this.touching(rover, other).length > 0, dt);
   }
   tick(dt = STEP) {
     if (this.paused || this.result) return;
@@ -559,8 +559,8 @@ export class Match {
     this.time = Math.max(0, this.time - dt);
     this.lastHit = Math.max(0, this.lastHit - dt);
     this.dirtCooldown -= dt;
-    this.player.drive(this.auto ? this.ai(this.player, this.enemy) : this.input, dt, this.terrain);
-    this.enemy.drive(this.ai(this.enemy, this.player), dt, this.terrain);
+    this.player.drive(this.auto ? this.ai(this.player, this.enemy, dt) : this.input, dt, this.terrain);
+    this.enemy.drive(this.ai(this.enemy, this.player, dt), dt, this.terrain);
     this.world.step(this.events);
     // tool hits: each machine's tool timers tick down in its own strike() call
     this.strike(this.player, this.enemy, dt);
