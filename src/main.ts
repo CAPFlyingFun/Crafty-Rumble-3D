@@ -17,7 +17,7 @@ import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
 import './style.css';
 
-const VERSION='v0.1.4';
+const VERSION='v0.1.5';
 const app=document.getElementById(import.meta.env.MODE==='inline'?'cr-inline-root-011':'app') as HTMLDivElement;
 const STORE='crafty-rumble-v0.1';
 

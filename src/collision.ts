@@ -6,7 +6,7 @@
  * Machines bumped into empty air and rode up onto each other ("floating").
  *
  * Now:
- *  - Wheels get a smooth CYLINDER (a disc whose axle points sideways) sized to
+ *  - Wheels (WHEELS in parts.ts) get a smooth CYLINDER (a disc whose axle points sideways) sized to
  *    the tire's real radius and width, so they touch where the rubber is.
  *  - Every other part gets a CONVEX HULL of its model's vertices: think of
  *    shrink-wrapping the model in plastic. Spikes, cones and round cans get
@@ -18,13 +18,7 @@ import * as R from '@dimforge/rapier3d-compat';
 import * as T from 'three';
 import {ConvexGeometry} from 'three/addons/geometries/ConvexGeometry.js';
 import {CELL,type PartId} from './catalog';
-import {createPart} from './parts';
-
-/** Wheel discs, in part-model units (1 = one grid cell); scaled by CELL below. */
-const WHEELS:Partial<Record<PartId,{radius:number;halfWidth:number;y:number}>>={
- cap:{radius:.6,halfWidth:.16,y:-.12},   // bottle cap incl. its teeth
- tire:{radius:.65,halfWidth:.23,y:-.10}  // rubber tire incl. its tread
-};
+import {createPart,WHEELS} from './parts';
 
 /** Shared switch for the debug outlines (read every frame, so it works mid-battle). */
 export const collisionDebug={show:false};
@@ -61,7 +55,7 @@ const SIDEWAYS={x:Math.SQRT1_2,y:0,z:0,w:Math.SQRT1_2};
  */
 export function partCollider(id:PartId,face:number,offset:{x:number;y:number;z:number}):R.ColliderDesc{
  const wheel=WHEELS[id];
- if(wheel)return R.ColliderDesc.cylinder(wheel.halfWidth*CELL,wheel.radius*CELL).setRotation(SIDEWAYS).setTranslation(offset.x,offset.y+wheel.y*CELL,offset.z);
+ if(wheel)return R.ColliderDesc.cylinder(wheel.halfWidth*CELL,wheel.radius*CELL).setRotation(SIDEWAYS).setTranslation(offset.x,offset.y,offset.z);
  const hull=R.ColliderDesc.convexHull(faced(hullPoints(id),face));
  return (hull??R.ColliderDesc.cuboid(CELL*.43,CELL*.43,CELL*.43)).setTranslation(offset.x,offset.y,offset.z);
 }
@@ -69,7 +63,7 @@ export function partCollider(id:PartId,face:number,offset:{x:number;y:number;z:n
 /** See-through outline of the same shape, for the debug view. Positioned like the collider. */
 export function partOutline(id:PartId,face:number,offset:{x:number;y:number;z:number}):T.LineSegments{
  const wheel=WHEELS[id];let geo:T.BufferGeometry;
- if(wheel){geo=new T.CylinderGeometry(wheel.radius*CELL,wheel.radius*CELL,wheel.halfWidth*2*CELL,20,1);geo.rotateX(Math.PI/2);geo.translate(0,wheel.y*CELL,0)}
+ if(wheel){geo=new T.CylinderGeometry(wheel.radius*CELL,wheel.radius*CELL,wheel.halfWidth*2*CELL,20,1);geo.rotateX(Math.PI/2)}
  else{const p=faced(hullPoints(id),face),vs:T.Vector3[]=[];for(let i=0;i<p.length;i+=3)vs.push(new T.Vector3(p[i],p[i+1],p[i+2]));geo=new ConvexGeometry(vs)}
  const lines=new T.LineSegments(new T.EdgesGeometry(geo,20),new T.LineBasicMaterial({color:id==='core'?0xffd866:0x7fe06a,depthTest:false,transparent:true,opacity:.9}));
  geo.dispose();lines.position.set(offset.x,offset.y,offset.z);lines.renderOrder=50;lines.visible=collisionDebug.show;return lines;

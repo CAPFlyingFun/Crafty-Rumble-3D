@@ -1,7 +1,7 @@
 import * as R from '@dimforge/rapier3d-compat';
 import * as T from 'three';
 import {type Cell,type PartId,BY_ID,CELL,copyCells,connected,key,wheel,resultFor,STARTER} from './catalog';
-import {createPart} from './parts';
+import {createPart,TOOLS,WHEELS} from './parts';
 import {Terrain,seed} from './terrain';
 import {partCollider,partOutline,collisionDebug} from './collision';
 export const MATCH_SECONDS=120, STEP=1/60;
@@ -32,22 +32,60 @@ export class Rover {
  if(pos.x>HALF_LIMIT||pos.x<-HALF_LIMIT){this.body.setTranslation({x:Math.max(-HALF_LIMIT,Math.min(HALF_LIMIT,pos.x)),y:pos.y,z:0},true);this.body.setLinvel({x:0,y:vel.y,z:0},true)}
  this.energy=Math.max(0,this.energy-dt*(Math.abs(drive)*(input.boost?1.15:.34)+(this.toolActive?.25:0)));
  }
- sync(){const p=this.body.translation(),q=this.body.rotation();this.root.position.set(p.x,p.y,p.z);this.root.quaternion.set(q.x,q.y,q.z,q.w);for(const part of this.active){part.outline.visible=collisionDebug.show;if(wheel(part.cell.id))part.mesh.rotation.z=-this.spin;else if((part.cell.id==='drill'||part.cell.id==='saw')&&this.toolActive){const rotor=part.mesh.getObjectByName('rotor');if(rotor){if(part.cell.id==='drill')rotor.rotation.x+=.18;else rotor.rotation.z+=.12}}}}
+ sync(){const p=this.body.translation(),q=this.body.rotation();this.root.position.set(p.x,p.y,p.z);this.root.quaternion.set(q.x,q.y,q.z,q.w);for(const part of this.active){part.outline.visible=collisionDebug.show;if(WHEELS[part.cell.id])part.mesh.rotation.z=-this.spin;else if((part.cell.id==='drill'||part.cell.id==='saw')&&this.toolActive){const rotor=part.mesh.getObjectByName('rotor');if(rotor){if(part.cell.id==='drill')rotor.rotation.x+=.18;else rotor.rotation.z+=.12}}}}
 }
 const HALF_LIMIT=13.7;
 export class Match {
- world=new R.World({x:0,y:-9.81,z:0});terrain:Terrain;player:Rover;enemy:Rover;scene=new T.Group();debris:Debris[]=[];time=MATCH_SECONDS;elapsed=0;result:null|'VICTORY'|'DEFEAT'|'DRAW'=null;lastHit=0;input:Input={drive:0,tool:false,boost:false};auto=true;paused=false;dirtCooldown=0;damageEvents=0;hitPoint=new T.Vector3();constructor(cells:Cell[],levels:Partial<Record<PartId,number>>,enemyTier=1){
+ world=new R.World({x:0,y:-9.81,z:0});terrain:Terrain;player:Rover;enemy:Rover;scene=new T.Group();debris:Debris[]=[];time=MATCH_SECONDS;elapsed=0;result:null|'VICTORY'|'DEFEAT'|'DRAW'=null;lastHit=0;input:Input={drive:0,tool:false,boost:false};auto=true;paused=false;dirtCooldown=0;damageEvents=0;hitPoint=new T.Vector3();
+ /** Which machine and part each collider belongs to (collider handle → owner). */
+ owner=new Map<number,{rover:Rover;part:Live}>();
+ constructor(cells:Cell[],levels:Partial<Record<PartId,number>>,enemyTier=1){
  this.world.timestep=STEP;this.terrain=new Terrain(this.world);this.scene.add(this.terrain.group);
- let enemy=copyCells(STARTER).map(c=>c.id==='ram'&&enemyTier>1?{...c,id:'drill' as const}:c);this.player=new Rover(this.world,cells,-4.6,1,levels);this.enemy=new Rover(this.world,enemy,4.6,-1);this.scene.add(this.player.root,this.enemy.root);this.player.sync();this.enemy.sync()
+ let enemy=copyCells(STARTER).map(c=>c.id==='ram'&&enemyTier>1?{...c,id:'drill' as const}:c);this.player=new Rover(this.world,cells,-4.6,1,levels);this.enemy=new Rover(this.world,enemy,4.6,-1);for(const rover of [this.player,this.enemy])for(const part of rover.parts)this.owner.set(part.collider.handle,{rover,part});this.scene.add(this.player.root,this.enemy.root);this.player.sync();this.enemy.sync()
  }
- detach(rover:Rover,part:Live){if(!part.active)return;const pos=rover.position(part),q=rover.body.rotation(),v=rover.body.linvel();part.active=false;part.mesh.removeFromParent();part.outline.removeFromParent();this.world.removeCollider(part.collider,true);const b=this.world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(pos.x,pos.y,pos.z).setRotation(q).setLinvel(v.x+(seed(this.damageEvents+part.cell.x*13+part.cell.z*29)-.5)*.8,v.y+1.1,(seed(this.damageEvents+part.cell.y*17+40)-.5)*.8).setAngularDamping(.25));this.world.createCollider(partCollider(part.cell.id,rover.facing,{x:0,y:0,z:0}).setDensity(.4).setRestitution(.2),b);/* debris keeps its real shape too */this.scene.add(part.mesh);this.debris.push({body:b,mesh:part.mesh,time:14})}
+ detach(rover:Rover,part:Live){if(!part.active)return;const pos=rover.position(part),q=rover.body.rotation(),v=rover.body.linvel();part.active=false;part.mesh.removeFromParent();part.outline.removeFromParent();this.owner.delete(part.collider.handle);this.world.removeCollider(part.collider,true);const b=this.world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(pos.x,pos.y,pos.z).setRotation(q).setLinvel(v.x+(seed(this.damageEvents+part.cell.x*13+part.cell.z*29)-.5)*.8,v.y+1.1,(seed(this.damageEvents+part.cell.y*17+40)-.5)*.8).setAngularDamping(.25));this.world.createCollider(partCollider(part.cell.id,rover.facing,{x:0,y:0,z:0}).setDensity(.4).setRestitution(.2),b);/* debris keeps its real shape too */this.scene.add(part.mesh);this.debris.push({body:b,mesh:part.mesh,time:14})}
  damage(rover:Rover,part:Live,dmg:number){if(!part.active||!dmg)return;part.hp=Math.max(0,part.hp-dmg);this.damageEvents++;this.lastHit=.14;this.hitPoint.copy(rover.position(part));if(part.hp===0&&part.cell.id!=='core'){this.detach(rover,part);const component=connected(rover.active.map(p=>p.cell));for(const p of rover.active)if(!component.has(key(p.cell)))this.detach(rover,p)}}
- strike(attacker:Rover,target:Rover,dt:number){if(!attacker.toolActive)return;for(const tool of attacker.active){let p=BY_ID[tool.cell.id];if(!p.damage)continue;const a=attacker.position(tool);let q=attacker.body.rotation();let tip=new T.Vector3(attacker.facing*CELL*.43,0,0).applyQuaternion(new T.Quaternion(q.x,q.y,q.z,q.w)).add(a);let candidates=target.active.map(b=>({b,d:target.position(b).distanceTo(tip)})).filter(x=>x.d<CELL*.92).sort((a,b)=>a.d-b.d);if(candidates.length){this.damage(target,candidates[0].b,p.damage*dt);attacker.energy=Math.max(0,attacker.energy-(p.energy||0)*dt)}if((tool.cell.id==='drill'||tool.cell.id==='saw')&&this.dirtCooldown<=0&&tip.y<this.terrain.at(tip.x)+CELL*.47){this.terrain.carve(tip.x);this.dirtCooldown=.13;attacker.energy=Math.max(0,attacker.energy-.5)} }}
+
+ /**
+  * Tool damage (v0.1.5): each tool casts its damage rays (TOOLS in parts.ts) forward from its real tip.
+  * Only a part that a ray actually touches takes damage. A ray that reaches the ground first digs instead.
+  */
+ strike(attacker:Rover,target:Rover,dt:number){
+  if(!attacker.toolActive)return;
+  const q=attacker.body.rotation(),turn=new T.Quaternion(q.x,q.y,q.z,q.w),t=attacker.body.translation(),at=new T.Vector3(t.x,t.y,t.z);
+  const forward=new T.Vector3(attacker.facing,0,0).applyQuaternion(turn);
+  for(const tool of attacker.active){
+   const p=BY_ID[tool.cell.id],spec=TOOLS[tool.cell.id];if(!p.damage||!spec)continue;
+   const hitParts=new Set<Live>();let ground:T.Vector3|null=null;
+   for(const r of spec.rays){
+    // ray start: the tool's spot on the machine + the ray's offset (mirrored for the rival), turned with the machine
+    const origin=new T.Vector3(r.from[0]*attacker.facing,r.from[1],r.from[2]*attacker.facing).multiplyScalar(CELL).add(tool.mesh.position).applyQuaternion(turn).add(at);
+    const hit=this.world.castRay(new R.Ray(origin,forward),r.length*CELL,true,undefined,undefined,undefined,attacker.body);
+    if(!hit)continue;
+    const owner=this.owner.get(hit.collider.handle);
+    if(owner&&owner.rover===target&&owner.part.active)hitParts.add(owner.part);
+    else if(!owner&&this.terrain.bodies.includes(hit.collider))ground=origin.clone().addScaledVector(forward,hit.timeOfImpact);
+   }
+   if(hitParts.size){for(const part of hitParts)this.damage(target,part,p.damage*dt/hitParts.size);attacker.energy=Math.max(0,attacker.energy-(p.energy||0)*dt)}
+   if(ground&&(tool.cell.id==='drill'||tool.cell.id==='saw')&&this.dirtCooldown<=0){this.terrain.carve(ground.x);this.dirtCooldown=.13;attacker.energy=Math.max(0,attacker.energy-.5)}
+  }
+ }
+ /** Parts of the two machines that are really touching right now (from the physics engine's contacts). */
+ touching(a:Rover,b:Rover){
+  const pairs:[Live,Live][]=[];
+  for(const pa of a.active)this.world.contactPairsWith(pa.collider,other=>{
+   const o=this.owner.get(other.handle);if(!o||o.rover!==b||!o.part.active)return;
+   let real=false;this.world.contactPair(pa.collider,other,m=>{if(m.numContacts()>0)real=true});
+   if(real)pairs.push([pa,o.part]);
+  });
+  return pairs;
+ }
  ai(rover:Rover,other:Rover):Input{const dx=other.x-rover.x;return {drive:Math.abs(dx)>1.65?Math.sign(dx):Math.sign(dx)*.52,tool:true,boost:Math.abs(dx)>5&&rover.energy>35}}
  tick(dt=STEP){if(this.paused||this.result)return;this.elapsed+=dt;this.time=Math.max(0,this.time-dt);this.lastHit=Math.max(0,this.lastHit-dt);this.dirtCooldown-=dt;
  this.player.drive(this.auto?this.ai(this.player,this.enemy):this.input,dt,this.terrain);this.enemy.drive(this.ai(this.enemy,this.player),dt,this.terrain);this.world.step();this.strike(this.player,this.enemy,dt);this.strike(this.enemy,this.player,dt);
- // Chassis contact provides modest collision damage only during sustained pushing.
- const p=this.player,e=this.enemy;if(Math.abs(p.x-e.x)<.85&&Math.abs(p.body.linvel().x-e.body.linvel().x)>.65){this.damage(p,p.core,dt*2);this.damage(e,e.core,dt*2)}
+ // Bump damage (v0.1.5): only parts that really touch, and only when they hit each other with some speed.
+ const p=this.player,e=this.enemy,closing=Math.abs(p.body.linvel().x-e.body.linvel().x);
+ if(closing>.65)for(const [a,b] of this.touching(p,e)){this.damage(p,a,dt*2*closing);this.damage(e,b,dt*2*closing)}
  for(let i=this.debris.length-1;i>=0;i--){let d=this.debris[i];d.time-=dt;if(d.time<=0||d.body.translation().y<-5){d.mesh.removeFromParent();this.world.removeRigidBody(d.body);this.debris.splice(i,1)}else{const a=d.body.translation(),q=d.body.rotation();d.mesh.position.set(a.x,a.y,a.z);d.mesh.quaternion.set(q.x,q.y,q.z,q.w)}}
  p.sync();e.sync();if(p.core.hp<=0||e.core.hp<=0||this.time<=0)this.result=resultFor(p.core.hp,e.core.hp,p.remaining,e.remaining)
  }
