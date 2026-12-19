@@ -65,6 +65,8 @@ type Extra = Pick<Part, 'atk' | 'hitsPerSec' | 'energyPerHit' | 'power' | 'energ
  * (The numbers in the PARTS list below are the original ones; this multiplies them.)
  */
 export const HP_SCALE = 3;
+/** Weapons (parts with ATK) get double HP on top of that, so they last a good part of the match. */
+export const TOOL_HP_BONUS = 2;
 const p = (
   id: PartId,
   name: string,
@@ -80,7 +82,7 @@ const p = (
   id,
   name,
   category,
-  hp: hp * HP_SCALE,
+  hp: hp * HP_SCALE * (extra.atk ? TOOL_HP_BONUS : 1),
   mass,
   price,
   unlock,

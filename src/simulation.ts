@@ -27,6 +27,7 @@ import {
   CRASH_HP_SHARE,
   TOOL_BOND_SHARE,
   TOOL_CRASH_BOND_FACTOR,
+  CLASH_FACTOR,
   isTool,
   type HitMark,
 } from './combat';
@@ -104,6 +105,8 @@ interface Bond {
   max: number;
 }
 export class Rover {
+  /** Seconds since this machine's weapon last hit the enemy's weapon (a clash). The AI reads it. */
+  clashAge = 99;
   root = new T.Group();
   /** Follows the chassis body; chassis part meshes are placed inside it at their spot on the machine. */
   chassis = new T.Group();
@@ -581,7 +584,13 @@ export class Match {
       // Land a hit only when the tool is ready (its timer is 0). The ATK is shared between the parts
       // the rays touched, so a tool never does more than its ATK per hit in total.
       if (hitParts.size && !(this.toolTimers.get(tool)! > 0)) {
-        for (const part of hitParts) this.damage(target, part, stat.atk / hitParts.size, (stat.atk / hitParts.size) * TOOL_BOND_SHARE);
+        for (const part of hitParts) {
+          // weapon clash: hitting their weapon only does 25%; the body behind it takes full damage
+          const clash = isTool(part.cell.id),
+            amount = (stat.atk / hitParts.size) * (clash ? CLASH_FACTOR : 1);
+          if (clash) attacker.clashAge = 0; // tells the AI it's stuck blade-to-blade
+          this.damage(target, part, amount, amount * TOOL_BOND_SHARE);
+        }
         attacker.energy = Math.max(0, attacker.energy - stat.energyPerHit);
         this.toolTimers.set(tool, stat.interval);
       }
@@ -641,6 +650,7 @@ export class Match {
     return think(rover, other, this.touching(rover, other).length > 0, dt);
   }
   tick(dt = STEP) {
+    for (const r of [this.player, this.enemy]) r.clashAge += dt;
     if (this.paused || this.result) return;
     this.elapsed += dt;
     this.time = Math.max(0, this.time - dt);

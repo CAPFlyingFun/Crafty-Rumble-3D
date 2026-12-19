@@ -61,6 +61,11 @@ const BLOCKED_SPEED = 0.3,
 const BOOST_ENERGY = 0.3,
   LOW_ENERGY = 0.1;
 
+/** Weapon clash handling: remember a clash this long; rock in cycles of ROCK_PERIOD s, pulling back for ROCK_BACK s. */
+const CLASH_MEMORY = 0.5,
+  ROCK_PERIOD = 0.75,
+  ROCK_BACK = 0.22;
+
 type State = 'CHARGE' | 'FIGHT' | 'BACKOFF' | 'RIGHTING';
 
 /** Everything one machine's AI remembers between frames. */
@@ -223,6 +228,14 @@ export function think(rover: Rover, other: Rover, touching: boolean, dt: number)
         // Either the fight is going fine, or we're pinned against our wall (no room to back off):
         // keep pushing and judge again after the next window.
         startFight(b, rover, other, tool);
+      }
+      // Blade-to-blade? Our weapon keeps hitting theirs (only 25% damage). Rock the machine:
+      // a quick pull back, then a hard boosted shove. The sudden push lifts the nose a little,
+      // so our weapon rides up past theirs into the body behind it.
+      if (rover.clashAge < CLASH_MEMORY && tool) {
+        const t = b.timer % ROCK_PERIOD;
+        if (t < ROCK_BACK) return { drive: -dir * 0.7, tool: toolOn, boost: false };
+        return { drive: dir, tool: toolOn, boost: canBoost };
       }
       // Keep the nose on them. Pinned against our wall? Push out hard (full drive + boost if we can).
       const pinned = wallRoom < WALL_MARGIN + 0.4;

@@ -33,6 +33,8 @@ export const CRASH_HP_SHARE = 0.4;
 export const TOOL_BOND_SHARE = 0.15;
 /** Weapons are built to hit things: a crash shakes a tool's bonds only this much (50%). */
 export const TOOL_CRASH_BOND_FACTOR = 0.5;
+/** Weapon clash: when a tool hits the enemy's TOOL, sparks fly but only this share of the damage lands (25%). */
+export const CLASH_FACTOR = 0.25;
 /** Is this part a weapon (ram / drill / saw)? */
 export const isTool = (id: PartId) => (BY_ID[id].atk || 0) > 0;
 
