@@ -183,16 +183,16 @@ export class View {
       mesh.position.set(-32 + seed(i + 30) * 64, h * 0.5 - 0.2, -5 - seed(i + 300) * 9);
       this.environment.add(mesh);
     }
-    // Nearby 3D rocks, trunk/leaf trees; distant vegetation is textured billboards.
+    // A few small rocks BEHIND the fighting strip (z < -1), never between the camera and the machines.
     const rockGeo = new T.DodecahedronGeometry(0.31, 0);
     const rockMat = new T.MeshStandardMaterial({ color: 0x979088, roughness: 0.95 });
-    const rocks = new T.InstancedMesh(rockGeo, rockMat, 52);
+    const rocks = new T.InstancedMesh(rockGeo, rockMat, 24);
     const o = new T.Object3D(),
       col = new T.Color();
-    for (let i = 0; i < 52; i++) {
-      o.position.set((seed(i + 2) - 0.5) * 29, -0.04, 2.2 + seed(i + 91) * 1.5);
+    for (let i = 0; i < 24; i++) {
+      o.position.set((seed(i + 2) - 0.5) * 29, 0, -1.35 - seed(i + 91) * 0.55);
       o.rotation.set(seed(i + 5), seed(i + 13), seed(i));
-      o.scale.setScalar(0.4 + seed(i + 72) * 0.9);
+      o.scale.setScalar(0.25 + seed(i + 72) * 0.4); // small, so they never hide the machines
       o.updateMatrix();
       rocks.setMatrixAt(i, o.matrix);
       col.setHex(i % 2 ? 0x969183 : 0xb09f85);
@@ -200,29 +200,7 @@ export class View {
     }
     rocks.receiveShadow = true;
     this.environment.add(rocks);
-    // Big foreground grass silhouettes, sparse actual 3D clumps with shared geometry.
-    const blades = new T.BufferGeometry();
-    blades.setAttribute(
-      'position',
-      new T.Float32BufferAttribute(
-        [-0.04, 0, 0, 0.04, 0, 0, 0.08, 0.75, 0.03, -0.05, 0, 0.03, 0, 0, -0.04, -0.16, 0.55, 0.04],
-        3,
-      ),
-    );
-    blades.computeVertexNormals();
-    const inst = new T.InstancedMesh(
-      blades,
-      new T.MeshStandardMaterial({ color: 0x617f36, side: T.DoubleSide }),
-      150,
-    );
-    for (let i = 0; i < 150; i++) {
-      o.position.set((seed(i + 33) - 0.5) * 37, -0.6, 3.15 + seed(i + 21) * 0.8);
-      o.rotation.set(0, seed(i + 1) * 6.28, 0);
-      o.scale.setScalar(0.55 + seed(i + 55) * 2.2);
-      o.updateMatrix();
-      inst.setMatrixAt(i, o.matrix);
-    }
-    this.environment.add(inst);
+    // (v0.1.7: the big foreground grass and the front rocks were removed — they hid the fight.)
   }
   setMode(mode: 'workshop' | 'arena') {
     this.mode = mode;
@@ -303,12 +281,17 @@ export class View {
         e = this.match.enemy.body.translation();
       const desired = (p.x + e.x) / 2;
       this.camX += (desired - this.camX) * Math.min(1, dt * 3.2);
-      const size = Math.max(1.55, (Math.abs(p.x - e.x) + 3.6) / (2 * aspect));
+      // Zoom so both whole machines fit side by side: the gap between their centres, plus ~1.5 units
+      // of machine behind each centre, plus a little air on both sides. Never zoom in closer than 2.0
+      // (half-height), so the bottom buttons don't cover the machines when they're nose to nose.
+      const size = Math.max(2.0, (Math.abs(p.x - e.x) + 5.2) / (2 * aspect));
       this.camSize += (size - this.camSize) * Math.min(1, dt * 2.8);
       half = this.camSize;
+      // Look a bit BELOW the machines so they sit slightly above the middle of the screen
+      // (the drive / tool buttons sit along the bottom edge in landscape).
       let y = Math.max(0.8, (p.y + e.y) * 0.5);
       this.camera.position.set(this.camX, y + 3.0, 12);
-      this.camera.lookAt(this.camX, y - 0.22, 0);
+      this.camera.lookAt(this.camX, y - 0.5, 0);
       this.sun.position.set(this.camX - 6, 12, 8);
       this.sun.target.position.set(this.camX, 0, 0);
       if (this.frame % 5 === 0) this.match.terrain.updateGeometry(this.clock, detail);
