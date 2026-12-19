@@ -26,10 +26,16 @@ interface Live {
   cell: Cell;
   hp: number;
   max: number;
+  /** The part's 3D model. Chassis parts sit inside Rover.chassis; wheels sit inside their own `holder`. */
   mesh: T.Group;
   collider: R.Collider;
   outline: T.LineSegments;
   active: boolean;
+  /** Round wheels only (cap, tire): the wheel's own physics body, the hinge joining it to the chassis… */
+  wheelBody?: R.RigidBody;
+  joint?: R.RevoluteImpulseJoint;
+  /** …and the group that holds its mesh + outline and follows the wheel body every frame. */
+  holder?: T.Group;
 }
 interface Debris {
   body: R.RigidBody;
@@ -37,8 +43,46 @@ interface Debris {
   time: number;
 }
 type V3 = { x: number; y: number; z: number };
+
+/* ───────────── driving numbers (tune here) ───────────── */
+/** Defaults for the optional part stats (catalog.ts may add power / grip / topSpeed to parts). */
+const DEFAULT_POWER = 30;
+const DEFAULT_GRIP: Partial<Record<PartId, number>> = { cap: 0.9, tire: 1.2, track: 1.4 };
+const DEFAULT_TOP_SPEED: Partial<Record<PartId, number>> = { cap: 3.1, tire: 3.4, track: 2.6 };
+/** Boost multiplies the target speed by this. */
+const BOOST_SPEED = 1.6;
+/** How much wheel torque one point of motor Power gives (shared by all driven wheels). */
+const TORQUE_PER_POWER = 0.2;
+/** Wheel bodies use this density multiplier (a bit heavier than other parts so the hinge stays stiff). */
+const WHEEL_DENSITY = 10;
+/** Self-righting: start when tipped more than this angle (radians, ~60°) for longer than RIGHT_DELAY s. */
+const TIP_ANGLE = Math.PI / 3,
+  RIGHT_DELAY = 1,
+  RIGHT_DONE = Math.PI / 7; // stop helping once back within ~25° of upright
+
+/** Read an optional number field from a catalog part (Agent B adds these), or use a default. */
+function stat(id: PartId, field: 'power' | 'grip' | 'topSpeed', fallback: number): number {
+  const v = (BY_ID[id] as unknown as Record<string, unknown>)[field];
+  return typeof v === 'number' ? v : fallback;
+}
+
+/**
+ * One machine in battle.
+ *
+ * How it's built (v0.1.7 "real driving"):
+ *  - `body` is the CHASSIS: one rigid body holding the collision shapes of every part except round wheels.
+ *  - Every round wheel (cap, tire) is its OWN rigid body, joined to the chassis by a hinge
+ *    ("revolute joint") whose axle points along z (sideways, into the screen).
+ *  - The hinge has a MOTOR. Driving = asking the motor to spin the wheels. The tires grip the ground
+ *    with friction, and that friction pushes the whole machine. We never shove the chassis directly.
+ *  - Tracks stay part of the chassis (with high friction) to keep things simple.
+ *  - Everything only moves in x/y and only turns around z (side-view game): the chassis is locked
+ *    that way, and the hinges keep the wheels in the same plane.
+ */
 export class Rover {
   root = new T.Group();
+  /** Follows the chassis body; chassis part meshes are placed inside it at their spot on the machine. */
+  chassis = new T.Group();
   parts: Live[] = [];
   body: R.RigidBody;
   energy = 100;
@@ -48,6 +92,9 @@ export class Rover {
   toolActive = false;
   totalHP = 0;
   lastDir = 0;
+  /** How long the machine has been tipped over (seconds), and whether it is currently self-righting. */
+  tipped = 0;
+  righting = false;
   constructor(
     public world: R.World,
     cells: Cell[],
@@ -56,22 +103,24 @@ export class Rover {
     levels: Partial<Record<PartId, number>> = {},
   ) {
     this.facing = face;
+    const spawnY = 1.05;
     this.body = world.createRigidBody(
       R.RigidBodyDesc.dynamic()
-        .setTranslation(x, 1.05, 0)
-        .enabledTranslations(true, true, false)
-        .enabledRotations(false, false, true)
-        .setLinearDamping(0.8)
-        .setAngularDamping(2.2)
+        .setTranslation(x, spawnY, 0)
+        .enabledTranslations(true, true, false) // no sliding in z
+        .enabledRotations(false, false, true) // only turn around z
+        .setLinearDamping(0.1)
+        .setAngularDamping(0.6)
         .setCcdEnabled(true),
     );
+    this.root.add(this.chassis);
     for (const cell of copyCells(cells)) {
       const p = BY_ID[cell.id],
         max = p.hp * (1 + 0.22 * ((levels[p.id] || 1) - 1));
       const mesh = createPart(cell.id);
-      mesh.position.set(cell.x * CELL * face, cell.y * CELL, cell.z * CELL);
-      if (face < 0) mesh.rotation.y = Math.PI;
+      if (face < 0) mesh.rotation.y = Math.PI; // the rival faces left
       if (face < 0 && wheel(cell.id)) {
+        // rival wheels get blue paint instead of red
         mesh.traverse((o) => {
           if (
             o instanceof T.Mesh &&
@@ -84,20 +133,55 @@ export class Rover {
           }
         });
       }
-      this.root.add(mesh);
-      // Collision shape built from this part's own model (v0.1.4): cylinders for wheels, convex hulls for everything else
-      const isWheel = wheel(cell.id),
-        at = { x: cell.x * CELL * face, y: cell.y * CELL, z: cell.z * CELL };
-      const col = world.createCollider(
-        partCollider(cell.id, face, at)
-          .setDensity(p.mass * 4)
-          .setFriction(isWheel ? 0.12 : 0.48)
-          .setRestitution(0.08),
-        this.body,
-      );
-      const outline = partOutline(cell.id, face, at);
-      this.root.add(outline);
-      this.parts.push({ cell, hp: max, max, mesh, collider: col, outline, active: true });
+      // The part's spot on the machine (mirrored in x for the rival), in physics units.
+      const at = { x: cell.x * CELL * face, y: cell.y * CELL, z: cell.z * CELL };
+      if (WHEELS[cell.id]) {
+        // ── round wheel: its own body + hinge to the chassis ──
+        const grip = stat(cell.id, 'grip', DEFAULT_GRIP[cell.id] ?? 1);
+        // NOTE: the wheel body gets NO axis locks of its own. The hinge already holds it to the
+        // (locked) chassis, and locking both bodies made the hinge solver blow up in Rapier.
+        const wb = world.createRigidBody(
+          R.RigidBodyDesc.dynamic()
+            .setTranslation(x + at.x, spawnY + at.y, at.z)
+            .setAngularDamping(0.05)
+            .setCcdEnabled(true),
+        );
+        const col = world.createCollider(
+          partCollider(cell.id, face, { x: 0, y: 0, z: 0 })
+            .setDensity(p.mass * WHEEL_DENSITY)
+            .setFriction(grip) // wheel friction = the wheel's Grip stat
+            .setRestitution(0.05),
+          wb,
+        );
+        // Hinge: point `at` on the chassis is glued to the wheel's centre; the wheel may only spin around z.
+        const joint = world.createImpulseJoint(
+          R.JointData.revolute(at, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 }),
+          this.body,
+          wb,
+          true,
+        ) as R.RevoluteImpulseJoint;
+        joint.setContactsEnabled(false); // the wheel and its own chassis never bump each other
+        const holder = new T.Group();
+        holder.add(mesh);
+        const outline = partOutline(cell.id, face, { x: 0, y: 0, z: 0 });
+        holder.add(outline);
+        this.root.add(holder);
+        this.parts.push({ cell, hp: max, max, mesh, collider: col, outline, active: true, wheelBody: wb, joint, holder });
+      } else {
+        // ── every other part (tracks included): a collision shape on the chassis body ──
+        mesh.position.set(at.x, at.y, at.z);
+        this.chassis.add(mesh);
+        const col = world.createCollider(
+          partCollider(cell.id, face, at)
+            .setDensity(p.mass * 4)
+            .setFriction(wheel(cell.id) ? stat(cell.id, 'grip', DEFAULT_GRIP[cell.id] ?? 1.4) : 0.48)
+            .setRestitution(0.08),
+          this.body,
+        );
+        const outline = partOutline(cell.id, face, at);
+        this.chassis.add(outline);
+        this.parts.push({ cell, hp: max, max, mesh, collider: col, outline, active: true });
+      }
       this.totalHP += max;
     }
     this.maxEnergy = 50 + 50 * this.parts.filter((p) => p.cell.id === 'battery').length;
@@ -115,75 +199,115 @@ export class Rover {
   get active() {
     return this.parts.filter((p) => p.active);
   }
+  /** World position of a part. Wheels report their own body's centre; others are turned with the chassis. */
   position(p: Live): T.Vector3 {
+    if (p.wheelBody) {
+      const w = p.wheelBody.translation();
+      return new T.Vector3(w.x, w.y, w.z);
+    }
     const v = this.body.translation(),
       q = this.body.rotation();
     return new T.Vector3(p.mesh.position.x, p.mesh.position.y, p.mesh.position.z)
       .applyQuaternion(new T.Quaternion(q.x, q.y, q.z, q.w))
       .add(new T.Vector3(v.x, v.y, v.z));
   }
-  drive(input: Input, dt: number, terrain: Terrain) {
+  /** Chassis tilt around z in radians, -π..π (0 = upright, ±π = upside down). */
+  angle() {
+    const q = this.body.rotation();
+    let a = 2 * Math.atan2(q.z, q.w);
+    if (a > Math.PI) a -= 2 * Math.PI;
+    if (a < -Math.PI) a += 2 * Math.PI;
+    return a;
+  }
+  /** Whole machine mass: chassis + every wheel still attached. */
+  mass() {
+    return this.active.reduce((m, p) => m + (p.wheelBody ? p.wheelBody.mass() : 0), this.body.mass());
+  }
+  /**
+   * Apply this frame's controls. Driving works ONLY through the wheel motors.
+   * (`_terrain` is unused on the flat arena; kept so callers don't change.)
+   */
+  drive(input: Input, dt: number, _terrain?: Terrain) {
     this.body.resetForces(true);
     this.body.resetTorques(true);
     const p = this.active,
-      hasMotor = p.some((a) => a.cell.id === 'motor'),
       hasBattery = p.some((a) => a.cell.id === 'battery'),
-      w = p.filter((a) => wheel(a.cell.id)).length;
+      motors = p.filter((a) => a.cell.id === 'motor'),
+      wheels = p.filter((a) => a.wheelBody),
+      tracks = p.filter((a) => wheel(a.cell.id) && !a.wheelBody);
     this.toolActive = hasBattery && input.tool && this.energy > 0;
-    const drive = hasMotor && hasBattery && this.energy > 0 && w > 0 ? input.drive : 0;
-    const pos = this.body.translation(),
-      vel = this.body.linvel();
-    let grounded = p.some(
-      (a) => wheel(a.cell.id) && this.position(a).y - terrain.at(this.position(a).x) < CELL * 1.15,
-    );
-    if (grounded && Math.abs(drive) > 0) {
-      let speed = input.boost ? 5.1 : 3.1;
-      let target = drive * speed;
-      let vx = vel.x + (target - vel.x) * Math.min(1, dt * 12);
-      const leading = p
-        .filter((a) => wheel(a.cell.id))
-        .sort((a, b) => Math.sign(drive) * (this.position(b).x - this.position(a).x))[0];
-      const lead = this.position(leading);
-      let bump = terrain.at(lead.x + Math.sign(drive) * CELL * 0.55) - terrain.at(lead.x);
-      this.body.setLinvel(
-        { x: vx, y: bump > 0.08 && vel.y < 0.6 ? Math.max(vel.y, Math.min(1.5, bump * 5)) : vel.y, z: 0 },
-        true,
-      );
-      this.spin += drive * dt * 9;
-      this.lastDir = Math.sign(drive);
+    // No motor, no battery, no energy or no wheels/tracks → no drive at all.
+    const canDrive = motors.length > 0 && hasBattery && this.energy > 0 && wheels.length + tracks.length > 0;
+    const drive = canDrive ? Math.max(-1, Math.min(1, input.drive)) : 0;
+    const boost = drive !== 0 && input.boost;
+    // Total motor Power, shared out between the driven wheels as a maximum torque each.
+    const power = motors.reduce((s, m) => s + stat(m.cell.id, 'power', DEFAULT_POWER), 0);
+    const torque = wheels.length ? (power * TORQUE_PER_POWER) / wheels.length : 0;
+    for (const w of wheels) {
+      const r = WHEELS[w.cell.id]!.radius * CELL;
+      const top = stat(w.cell.id, 'topSpeed', DEFAULT_TOP_SPEED[w.cell.id] ?? 3) * (boost ? BOOST_SPEED : 1);
+      // Rolling to +x means turning clockwise seen from the camera (negative spin around z).
+      // Wheel spin speed (radians/s) = ground speed / radius.
+      const target = (-drive * top) / r;
+      if (drive !== 0) {
+        w.joint!.configureMotorVelocity(target, 30);
+        w.joint!.setMotorMaxForce(torque);
+      } else if (canDrive) {
+        // Not driving but powered: the motor gently holds the wheel still (a soft brake).
+        w.joint!.configureMotorVelocity(0, 2);
+        w.joint!.setMotorMaxForce(torque * 0.25);
+      } else {
+        // No power at all: wheels roll freely.
+        w.joint!.configureMotorVelocity(0, 0);
+        w.joint!.setMotorMaxForce(0);
+      }
     }
-    // Stabilization keeps small rovers readable, but they still roll and collide.
-    const q = this.body.rotation(),
-      angle = 2 * Math.atan2(q.z, q.w);
-    this.body.addTorque(
-      {
-        x: 0,
-        y: 0,
-        z: (-Math.sin(angle) * 2.8 - this.body.angvel().z * 0.36) * this.body.mass() * (grounded ? 1 : 0.2),
-      },
-      true,
-    );
-    if (pos.x > HALF_LIMIT || pos.x < -HALF_LIMIT) {
-      this.body.setTranslation(
-        { x: Math.max(-HALF_LIMIT, Math.min(HALF_LIMIT, pos.x)), y: pos.y, z: 0 },
-        true,
-      );
-      this.body.setLinvel({ x: 0, y: vel.y, z: 0 }, true);
+    // Machines with only tracks (no round wheels) push with a force at the chassis, limited by grip.
+    if (!wheels.length && tracks.length && drive !== 0) {
+      const top = stat(tracks[0].cell.id, 'topSpeed', 2.6) * (boost ? BOOST_SPEED : 1);
+      const vx = this.body.linvel().x,
+        push = Math.max(-1, Math.min(1, (drive * top - vx) * 2)) * power * TORQUE_PER_POWER * 3;
+      this.body.addForce({ x: push, y: 0, z: 0 }, true);
     }
+    if (drive !== 0) this.lastDir = Math.sign(drive);
+    // Self-righting: only after being tipped over (> ~60°) for more than ~1 second.
+    const a = this.angle();
+    if (Math.abs(a) > TIP_ANGLE) this.tipped += dt;
+    else this.tipped = 0;
+    if (this.tipped > RIGHT_DELAY) this.righting = true;
+    if (Math.abs(a) < RIGHT_DONE) this.righting = false;
+    if (this.righting) {
+      // Twist back toward upright (the shorter way round). It starts gentle and slowly gets stronger
+      // the longer the machine stays stuck, plus a little damping so it doesn't overshoot.
+      const dir = a > 0 ? -1 : 1,
+        m = this.mass(),
+        strength = 5 + 10 * Math.min(1, (this.tipped - RIGHT_DELAY) / 2),
+        // past the halfway point gravity helps, so push softly and brake the spin harder (no overshoot)
+        nearlyUp = Math.abs(a) < Math.PI / 2;
+      const twist = nearlyUp ? dir * 1.5 - this.body.angvel().z * 3 : dir * strength - this.body.angvel().z * 0.8;
+      this.body.addTorque({ x: 0, y: 0, z: twist * m }, true);
+    }
+    // Energy: driving costs a little, boosting a lot more, a running tool a bit.
     this.energy = Math.max(
       0,
-      this.energy - dt * (Math.abs(drive) * (input.boost ? 1.15 : 0.34) + (this.toolActive ? 0.25 : 0)),
+      this.energy - dt * (Math.abs(drive) * (boost ? 1.15 : 0.34) + (this.toolActive ? 0.25 : 0)),
     );
   }
+  /** Copy physics positions onto the 3D models (called once per frame after the physics step). */
   sync() {
     const p = this.body.translation(),
       q = this.body.rotation();
-    this.root.position.set(p.x, p.y, p.z);
-    this.root.quaternion.set(q.x, q.y, q.z, q.w);
+    this.chassis.position.set(p.x, p.y, p.z);
+    this.chassis.quaternion.set(q.x, q.y, q.z, q.w);
     for (const part of this.active) {
       part.outline.visible = collisionDebug.show;
-      if (WHEELS[part.cell.id]) part.mesh.rotation.z = -this.spin;
-      else if ((part.cell.id === 'drill' || part.cell.id === 'saw') && this.toolActive) {
+      if (part.wheelBody && part.holder) {
+        // the wheel's group follows its own body — position AND real spin
+        const w = part.wheelBody.translation(),
+          r = part.wheelBody.rotation();
+        part.holder.position.set(w.x, w.y, w.z);
+        part.holder.quaternion.set(r.x, r.y, r.z, r.w);
+      } else if ((part.cell.id === 'drill' || part.cell.id === 'saw') && this.toolActive) {
         const rotor = part.mesh.getObjectByName('rotor');
         if (rotor) {
           if (part.cell.id === 'drill') rotor.rotation.x += 0.18;
@@ -193,7 +317,6 @@ export class Rover {
     }
   }
 }
-const HALF_LIMIT = 13.7;
 export class Match {
   world = new R.World({ x: 0, y: -9.81, z: 0 });
   terrain: Terrain;
@@ -230,6 +353,19 @@ export class Match {
   }
   detach(rover: Rover, part: Live) {
     if (!part.active) return;
+    if (part.wheelBody) {
+      // A wheel is already its own body: just cut its hinge and let it roll away as debris.
+      part.active = false;
+      this.owner.delete(part.collider.handle);
+      if (part.joint) this.world.removeImpulseJoint(part.joint, true);
+      part.joint = undefined;
+      part.outline.removeFromParent();
+      const holder = part.holder!;
+      holder.removeFromParent();
+      this.scene.add(holder);
+      this.debris.push({ body: part.wheelBody, mesh: holder, time: 14 });
+      return;
+    }
     const pos = rover.position(part),
       q = rover.body.rotation(),
       v = rover.body.linvel();
@@ -255,6 +391,10 @@ export class Match {
     );
     /* debris keeps its real shape too */ this.scene.add(part.mesh);
     this.debris.push({ body: b, mesh: part.mesh, time: 14 });
+    // A wheel whose mount part just broke off can't stay on the machine either:
+    // drop every wheel that is no longer connected to the core.
+    const still = connected(rover.active.map((p) => p.cell));
+    for (const w of rover.active) if (w.wheelBody && !still.has(key(w.cell))) this.detach(rover, w);
   }
   damage(rover: Rover, part: Live, dmg: number) {
     if (!part.active || !dmg) return;

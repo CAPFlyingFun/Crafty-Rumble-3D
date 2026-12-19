@@ -1,16 +1,35 @@
+/*
+ * The battle ground (v0.1.7): a FLAT test arena.
+ *
+ * Physics:  one big flat box collider whose top is exactly y = 0, plus two invisible walls
+ *           at the ends (x = ±ARENA_HALF) so machines can't drive off the edge.
+ * Looks:    the same dirt "columns" as before (a row of thin dirt slices with a grassy top strip),
+ *           all at height 0, and a few short grass tufts BEHIND the machines only (z < 0), so
+ *           nothing stands between the camera and the fight.
+ *
+ * Hills and real voxel digging come back later. For now `carve()` only makes a small dirt
+ * scuff mark (a shallow visual dip) — the physics ground stays perfectly flat so it can't trip anyone.
+ */
 import * as R from '@dimforge/rapier3d-compat';
 import * as T from 'three';
-export const COL = 0.48,
-  HALF = 15,
+export const COL = 0.48, // width of one visual dirt slice
+  HALF = 24, // the ground (and its look) runs from x = -HALF to x = +HALF, well past the end walls
   WIDTH = Math.ceil((HALF * 2) / COL);
+/** Machines are kept between -ARENA_HALF and +ARENA_HALF by the end walls. */
+export const ARENA_HALF = 13.7;
+/** How deep a dirt scuff can get (visual only). */
+const MAX_SCUFF = 0.12;
+/** Small repeatable "random" number 0..1 for a given n (same n → same number every run). */
 export const seed = (n: number) => {
   const x = Math.sin(n * 127.1 + 19.3) * 43758.5453;
   return x - Math.floor(x);
 };
-export const initialHeight = (x: number) =>
-  Math.abs(x) < 3 ? 0 : Math.round((Math.sin(x * 0.52) * 0.2 + Math.sin(x * 0.21) * 0.3) * 5) / 5;
+/** Starting ground height: flat everywhere. (Kept as a function so hills can return later.) */
+export const initialHeight = (_x: number) => 0;
 export class Terrain {
+  /** Visual height of each dirt slice (0 = flat; a little below 0 where it was scuffed). */
   h = Array.from({ length: WIDTH }, (_, i) => initialHeight(-HALF + (i + 0.5) * COL));
+  /** Every ground/wall collider (tool rays use this list to know they hit the ground). */
   bodies: R.Collider[] = [];
   group = new T.Group();
   columns: T.InstancedMesh;
@@ -18,6 +37,24 @@ export class Terrain {
   grass: T.InstancedMesh;
   dirtHits = 0;
   constructor(public world: R.World) {
+    // ── physics: one flat floor + two end walls (all fixed, they never move) ──
+    // The floor box is 3 units thick and its top face sits at y = 0. It goes from z = -2 to z = +2.
+    this.bodies.push(
+      world.createCollider(
+        R.ColliderDesc.cuboid(HALF + 2, 1.5, 2.0).setTranslation(0, -1.5, 0).setFriction(1.0),
+      ),
+    );
+    // Walls: tall thin boxes just outside ±ARENA_HALF.
+    for (const side of [-1, 1])
+      this.bodies.push(
+        world.createCollider(
+          R.ColliderDesc.cuboid(0.3, 4, 2.0)
+            .setTranslation(side * (ARENA_HALF + 0.3), 4, 0)
+            .setFriction(0.3),
+        ),
+      );
+
+    // ── looks: dirt texture (little brown noise picture made in code) ──
     const pixels = new Uint8Array(64 * 64 * 4);
     for (let i = 0; i < 64 * 64; i++) {
       const a = 0.76 + seed(i) * 0.24 + (seed(i + 700) > 0.96 ? 0.16 : 0);
@@ -37,9 +74,11 @@ export class Terrain {
     tex.magFilter = T.LinearFilter;
     tex.minFilter = T.LinearFilter;
     const mat = new T.MeshStandardMaterial({ color: 0xffffff, map: tex, roughness: 0.98 });
+    // One box per dirt slice (drawn all at once with an InstancedMesh, which is fast).
     this.columns = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), mat, WIDTH);
     this.columns.receiveShadow = true;
     this.group.add(this.columns);
+    // A thin grassy/dirt strip on top of each slice.
     this.surface = new T.InstancedMesh(
       new T.BoxGeometry(1, 1, 1),
       new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.98 }),
@@ -47,6 +86,7 @@ export class Terrain {
     );
     this.surface.receiveShadow = true;
     this.group.add(this.surface);
+    // Grass tuft = two crossed thin triangles.
     const gm = new T.MeshStandardMaterial({ color: 0xffffff, side: T.DoubleSide, roughness: 1 });
     const geo = new T.BufferGeometry();
     geo.setAttribute(
@@ -57,42 +97,44 @@ export class Terrain {
       ),
     );
     geo.computeVertexNormals();
-    this.grass = new T.InstancedMesh(geo, gm, WIDTH * 12);
+    this.grass = new T.InstancedMesh(geo, gm, WIDTH * 6);
     this.grass.frustumCulled = false;
     this.group.add(this.grass);
-    for (let i = 0; i < WIDTH; i++)
-      this.bodies.push(
-        world.createCollider(
-          R.ColliderDesc.cuboid(COL / 2, (this.h[i] + 3) / 2, 2.0)
-            .setTranslation(this.x(i), (this.h[i] - 3) / 2, 0)
-            .setFriction(1.15),
-        ),
-      );
+    // Simple wooden end barriers so the walls are visible if a machine reaches them.
+    const wallMat = new T.MeshStandardMaterial({ color: 0x8a6239, roughness: 0.9 });
+    for (const side of [-1, 1]) {
+      const wall = new T.Mesh(new T.BoxGeometry(0.3, 1.4, 4), wallMat);
+      wall.position.set(side * (ARENA_HALF + 0.15), 0.7, 0);
+      wall.castShadow = wall.receiveShadow = true;
+      this.group.add(wall);
+    }
     this.updateGeometry(0);
   }
+  /** Centre x of dirt slice number i. */
   x(i: number) {
     return -HALF + (i + 0.5) * COL;
   }
+  /** Ground height under x (0 on the flat arena, a little lower where scuffed). */
   at(x: number) {
     return this.h[Math.max(0, Math.min(WIDTH - 1, Math.floor((x + HALF) / COL)))];
   }
-  carve(x: number, amount = 0.16) {
-    let i = Math.floor((x + HALF) / COL);
-    if (i < 0 || i >= WIDTH || this.h[i] <= -1.4) return false;
-    this.h[i] = Math.max(-1.4, this.h[i] - amount);
-    this.world.removeCollider(this.bodies[i], false);
-    this.bodies[i] = this.world.createCollider(
-      R.ColliderDesc.cuboid(COL / 2, (this.h[i] + 3) / 2, 2)
-        .setTranslation(this.x(i), (this.h[i] - 3) / 2, 0)
-        .setFriction(1.15),
-    );
+  /**
+   * A tool scraped the ground at x: make a small dirt scuff there (visual only, max MAX_SCUFF deep).
+   * Returns true if the ground changed, false if that spot is already as deep as it goes.
+   */
+  carve(x: number, amount = 0.04) {
+    const i = Math.floor((x + HALF) / COL);
+    if (i < 0 || i >= WIDTH || this.h[i] <= -MAX_SCUFF) return false;
+    this.h[i] = Math.max(-MAX_SCUFF, this.h[i] - amount);
     this.dirtHits++;
     return true;
   }
+  /** Re-place the dirt slices, top strips and grass (called every few frames by the view). */
   updateGeometry(t: number, quality = 1) {
     const o = new T.Object3D(),
       c = new T.Color();
     for (let i = 0; i < WIDTH; i++) {
+      // dirt slice: from y = -13 up to its height, 4 units deep (z -2..2)
       o.position.set(this.x(i), (this.h[i] - 13) / 2, 0);
       o.rotation.set(0, 0, 0);
       o.scale.set(COL + 0.005, this.h[i] + 13, 4);
@@ -101,11 +143,12 @@ export class Terrain {
       c.setHex(0xffffff);
       c.multiplyScalar(0.88 + seed(i) * 0.14);
       this.columns.setColorAt(i, c);
+      // top strip: grassy green, or bare dirt where it was scuffed
       o.position.set(this.x(i), this.h[i] - 0.027, 0);
       o.scale.set(COL + 0.006, 0.053, 4.007);
       o.updateMatrix();
       this.surface.setMatrixAt(i, o.matrix);
-      c.setHex(this.h[i] < initialHeight(this.x(i)) - 0.07 ? 0xa07c50 : 0x82984c);
+      c.setHex(this.h[i] < initialHeight(this.x(i)) - 0.03 ? 0xa07c50 : 0x82984c);
       c.multiplyScalar(0.91 + seed(i + 77) * 0.14);
       this.surface.setColorAt(i, c);
     }
@@ -113,15 +156,16 @@ export class Terrain {
     if (this.surface.instanceColor) this.surface.instanceColor.needsUpdate = true;
     this.columns.instanceMatrix.needsUpdate = true;
     if (this.columns.instanceColor) this.columns.instanceColor.needsUpdate = true;
+    // Short grass tufts, only BEHIND the machines (z between -1.0 and -1.95), gently swaying.
     let n = 0;
     for (let i = 0; i < WIDTH; i++) {
-      if (this.h[i] < initialHeight(this.x(i)) - 0.07) continue;
-      for (let j = 0; j < Math.round(12 * quality); j++) {
-        let n0 = i * 100 + j,
-          z = (seed(n0 + 3) > 0.5 ? 1 : -1) * (0.9 + seed(n0 + 1) * 1.03);
+      if (this.h[i] < initialHeight(this.x(i)) - 0.03) continue; // no grass on scuffed dirt
+      for (let j = 0; j < Math.round(6 * quality); j++) {
+        const n0 = i * 100 + j,
+          z = -(1.0 + seed(n0 + 1) * 0.95);
         o.position.set(this.x(i) + (seed(n0) - 0.5) * COL, this.h[i], z);
         o.rotation.set(0, seed(n0 + 2) * 6.28, 0.09 * Math.sin(t * 2 + this.x(i)));
-        o.scale.setScalar(0.55 + seed(n0 + 4) * 1.9);
+        o.scale.setScalar(0.5 + seed(n0 + 4) * 0.9);
         o.updateMatrix();
         this.grass.setMatrixAt(n, o.matrix);
         c.setHex([0x708e37, 0x486b2e, 0x9bb35d][j % 3]);
