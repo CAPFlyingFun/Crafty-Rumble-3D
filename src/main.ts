@@ -10,7 +10,7 @@
  * The 3D canvas is ONE element that gets moved into whichever screen needs it.
  */
 import * as R from '@dimforge/rapier3d-compat';
-import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,ready,copyCells,rank,stats,reward,fresh} from './catalog';
+import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,ready,copyCells,rank,stats,reward,fresh,partStats} from './catalog';
 import {View} from './view';
 import {WorkshopEditor,type EditorMode} from './editor';
 import {Match,STEP} from './simulation';
@@ -188,7 +188,7 @@ function partCard(id:PartId){const p=BY_ID[id],lv=save.levels[id]||1,ok=availabl
  return `<button data-select="${id}" class="part ${selection===id?'active':''} ${ok?'':'locked'}" style="--part-color:${hex(p.color)}">
  <span class="part-top"><i class="swatch"></i><span class="part-own">${corner}</span></span>
  <b class="part-name">${p.name}</b>
- <span class="part-stats"><em>HP ${fmt(p.hp*hpScale(lv))}</em><em>${label} ${value}</em></span></button>`}
+ <span class="part-stats"><em>HP ${fmt(p.hp*hpScale(lv))}</em><em title="Holding strength: how well it's bolted on">HOLD ${fmt(partStats(id,lv).hold)}</em><em>${label} ${value}</em></span></button>`}
 function editorButtons(){const tools:[EditorMode,string][]=save.build==='Fixed'?[['replace','Replace']]:[['place','Attach'],['move','Move'],['remove','Remove'],['replace','Replace']];
  return `<div class="seg">${tools.map(([id,n])=>`<button data-edit="${id}" class="${editMode===id?'active':''}" aria-pressed="${editMode===id}">${n}</button>`).join('')}</div>`}
 function editorHint(){return editMode==='move'?'Drag a block onto another face.':editMode==='remove'?'Tap a block to remove it.':editMode==='replace'?'Drag a part onto a block to swap it.':'Drag a part onto your machine.'}

@@ -10,7 +10,7 @@ assert.equal(resultFor(100,0,.5,.2),'VICTORY');assert.equal(resultFor(0,100,.5,.
 assert.equal(rank(100),2);assert.equal(reward('VICTORY').xp,100);
 // v0.1.7 combat rules: stats, defense, crash threshold
 assert.equal(partStats('ram').dps,8);assert.equal(partStats('drill').dps,22);assert.equal(partStats('saw').dps,27);
-assert(Math.abs(partStats('ram',2).atk-4.8)<1e-9,'Upgrades raise tool ATK +20%/LV');assert(Math.abs(partStats('core',2).hp-110*1.22)<1e-9,'Upgrades raise HP +22%/LV');
+assert(Math.abs(partStats('ram',2).atk-4.8)<1e-9,'Upgrades raise tool ATK +20%/LV');assert(Math.abs(partStats('core',2).hp-110*3*1.22)<1e-9,'Upgrades raise HP +22%/LV');
 assert.equal(BY_ID.ram.damage,8,'old per-second damage field still filled in');assert.equal(stats(STARTER).energy,100);
 assert.equal(afterDefense('can',10),7);assert.equal(afterDefense('sugar',10),10);
 assert.equal(crashDamage(CRASH_FORCE_THRESHOLD*0.9,STEP),0,'Gentle pushing does no damage');assert(crashDamage(CRASH_FORCE_THRESHOLD*4,STEP)>0,'Hard crashes hurt');
@@ -28,4 +28,10 @@ for(let i=0;i<60*121&&!m.result;i++)m.tick(STEP);assert(m.result);console.log('r
 for(let i=0;i<60*61&&!a.result;i++)a.tick(STEP);console.log('AI second half',{events:a.damageEvents-half,hpLost:+(hp-a.player.remaining-a.enemy.remaining).toFixed(3),result:a.result});
 assert(a.damageEvents-half>=10,'Auto vs auto keeps dealing damage in the second half of the match');assert(hp-a.player.remaining-a.enemy.remaining>0.05,'Second-half damage is more than a scratch');a.dispose()}
 let other=new Match(STARTER,{});other.auto=false;other.input={drive:-1,tool:false,boost:false};const x=other.player.x;for(let i=0;i<60*3;i++)other.tick(STEP);assert(other.player.x<x-.25,'Reverse manual drive');other.dispose();
+// v0.1.7 bonds: HP is 3x, every part has holding strength, crashes shake parts loose by snapping bonds
+{const bm=new Match(STARTER,{});const front=bm.player.parts.find(p=>p.cell.id==='sugar')!;const ram=bm.player.parts.find(p=>p.cell.id==='ram')!;
+ assert.equal(front.max,18*3,'HP is 3x');assert(bm.bonds.get(bm.player)!.length>=8,'bonds between touching parts');
+ assert.equal(bm.bondsOf(bm.player,ram).length,1,'ram is held on by one bond (to the sugar cube)');
+ const hpBefore=ram.hp;bm.stress(bm.player,ram,1000);assert.equal(ram.active,false,'snapping its only bond drops the ram');assert.equal(ram.hp,hpBefore,'a part that is shaken loose keeps its HP');
+ assert.equal(bm.player.core.active,true);assert(bm.attached(bm.player).size===bm.player.active.length,'everything left is still bonded to the core');bm.dispose()}
 assert.equal(fresh().credits,300);console.log('PASS: connected construction, stats, progression, 120s match, energy, core outcomes, autonomous contact, detachable parts, dirt carving, manual reverse');

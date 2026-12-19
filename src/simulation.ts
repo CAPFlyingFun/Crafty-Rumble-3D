@@ -12,6 +12,8 @@ import {
   resultFor,
   STARTER,
   BASE_ENERGY,
+  adjacent,
+  partStats,
 } from './catalog';
 import { createPart, TOOLS, WHEELS } from './parts';
 import { Terrain, seed } from './terrain';
@@ -22,6 +24,8 @@ import {
   toolStats,
   CRASH_FORCE_THRESHOLD,
   HIT_MARK_SECONDS,
+  CRASH_HP_SHARE,
+  TOOL_BOND_SHARE,
   type HitMark,
 } from './combat';
 import { think } from './ai';
@@ -89,6 +93,14 @@ function stat(id: PartId, field: 'power' | 'grip' | 'topSpeed', fallback: number
  *  - Everything only moves in x/y and only turns around z (side-view game): the chassis is locked
  *    that way, and the hinges keep the wheels in the same plane.
  */
+/** A bolt-on connection between two touching parts (v0.1.7). */
+interface Bond {
+  a: Live;
+  b: Live;
+  /** strength left; snaps at 0 */
+  hp: number;
+  max: number;
+}
 export class Rover {
   root = new T.Group();
   /** Follows the chassis body; chassis part meshes are placed inside it at their spot on the machine. */
@@ -351,6 +363,12 @@ export class Match {
   hits: HitMark[] = [];
   /** Seconds until each tool may land its next hit (tools hit in beats, not every frame). */
   toolTimers = new Map<Live, number>();
+  /**
+   * Bonds (v0.1.7): one for every pair of touching parts on a machine. Each bond has its own
+   * strength (the weaker of the two parts' holding strength). Crash stress wears bonds down;
+   * a part falls off only when no chain of unbroken bonds connects it to the core any more.
+   */
+  bonds = new Map<Rover, Bond[]>();
   /** Upgrade levels of each machine's parts (tool ATK grows with level). */
   levels = new Map<Rover, Partial<Record<PartId, number>>>();
   /** Collects the physics engine's "these two colliders pushed hard on each other" reports each step. */
@@ -375,6 +393,8 @@ export class Match {
       part.collider.setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS);
       part.collider.setContactForceEventThreshold(CRASH_FORCE_THRESHOLD);
     }
+    this.buildBonds(this.player);
+    this.buildBonds(this.enemy);
     this.scene.add(this.player.root, this.enemy.root);
     this.player.sync();
     this.enemy.sync();
@@ -419,16 +439,71 @@ export class Match {
     );
     /* debris keeps its real shape too */ this.scene.add(part.mesh);
     this.debris.push({ body: b, mesh: part.mesh, time: 14 });
-    // A wheel whose mount part just broke off can't stay on the machine either:
-    // drop every wheel that is no longer connected to the core.
-    const still = connected(rover.active.map((p) => p.cell));
-    for (const w of rover.active) if (w.wheelBody && !still.has(key(w.cell))) this.detach(rover, w);
+    // Anything that was only held on through this part (e.g. its wheels) is dropped by dropLoose(),
+    // which damage() and stress() call right after a detach.
+  }
+  /** Make a bond between every two parts that touch face to face. Strength = the weaker part's hold (with upgrades). */
+  buildBonds(rover: Rover) {
+    const lv = this.levels.get(rover) || {},
+      hold = (part: Live) => partStats(part.cell.id, lv[part.cell.id] || 1).hold,
+      list: Bond[] = [];
+    for (let i = 0; i < rover.parts.length; i++)
+      for (let j = i + 1; j < rover.parts.length; j++) {
+        const a = rover.parts[i],
+          b = rover.parts[j];
+        if (!adjacent(a.cell, b.cell)) continue;
+        const max = Math.min(hold(a), hold(b));
+        list.push({ a, b, hp: max, max });
+      }
+    this.bonds.set(rover, list);
+  }
+  /** Unbroken bonds of one part (to parts still on the machine). */
+  bondsOf(rover: Rover, part: Live) {
+    return (this.bonds.get(rover) || []).filter((k) => k.hp > 0 && k.a.active && k.b.active && (k.a === part || k.b === part));
+  }
+  /** Every part still connected to the core through unbroken bonds. */
+  attached(rover: Rover) {
+    const ok = new Set<Live>([rover.core]),
+      todo = [rover.core],
+      live = (this.bonds.get(rover) || []).filter((k) => k.hp > 0 && k.a.active && k.b.active);
+    while (todo.length) {
+      const p = todo.pop()!;
+      for (const k of live) {
+        const other = k.a === p ? k.b : k.b === p ? k.a : null;
+        if (other && !ok.has(other)) {
+          ok.add(other);
+          todo.push(other);
+        }
+      }
+    }
+    return ok;
+  }
+  /** Drop every part that lost its connection to the core. It keeps its HP and falls as solid debris. */
+  dropLoose(rover: Rover) {
+    if (!rover.core.active) return;
+    const ok = this.attached(rover);
+    for (const p of rover.active) if (!ok.has(p)) this.detach(rover, p);
+  }
+  /**
+   * Shake a part: `amount` of stress is shared between its unbroken bonds (more bonds = each takes less,
+   * so a well-braced part holds on longer). A bond at 0 snaps; then loose parts fall off.
+   */
+  stress(rover: Rover, part: Live, amount: number) {
+    if (!part.active || part.cell.id === 'core' || !(amount > 0)) return;
+    const mine = this.bondsOf(rover, part);
+    if (!mine.length) return;
+    let snapped = false;
+    for (const k of mine) {
+      k.hp = Math.max(0, k.hp - amount / mine.length);
+      if (k.hp === 0) snapped = true;
+    }
+    if (snapped) this.dropLoose(rover);
   }
   /**
    * Hurt one part. `dmg` is the raw damage; the part's defense blocks its share first
    * (e.g. soda-can armor blocks 30%). Returns the damage that really got through.
    */
-  damage(rover: Rover, part: Live, dmg: number) {
+  damage(rover: Rover, part: Live, dmg: number, bondStress = 0) {
     if (!part.active || !(dmg > 0)) return 0;
     const real = Math.min(part.hp, afterDefense(part.cell.id, dmg));
     part.hp = Math.max(0, part.hp - real);
@@ -438,10 +513,10 @@ export class Match {
     // remember the hit for floating damage numbers
     this.hits.push({ x: this.hitPoint.x, y: this.hitPoint.y, amount: real, time: this.elapsed });
     if (part.hp === 0 && part.cell.id !== 'core') {
+      // destroyed: it breaks away, and anything only held on through it falls too
       this.detach(rover, part);
-      const component = connected(rover.active.map((p) => p.cell));
-      for (const p of rover.active) if (!component.has(key(p.cell))) this.detach(rover, p);
-    }
+      this.dropLoose(rover);
+    } else if (bondStress > 0) this.stress(rover, part, bondStress);
     return real;
   }
 
@@ -497,7 +572,7 @@ export class Match {
       // Land a hit only when the tool is ready (its timer is 0). The ATK is shared between the parts
       // the rays touched, so a tool never does more than its ATK per hit in total.
       if (hitParts.size && !(this.toolTimers.get(tool)! > 0)) {
-        for (const part of hitParts) this.damage(target, part, stat.atk / hitParts.size);
+        for (const part of hitParts) this.damage(target, part, stat.atk / hitParts.size, (stat.atk / hitParts.size) * TOOL_BOND_SHARE);
         attacker.energy = Math.max(0, attacker.energy - stat.energyPerHit);
         this.toolTimers.set(tool, stat.interval);
       }
@@ -527,8 +602,9 @@ export class Match {
     for (const { a, b, force } of found) {
       const dmg = crashDamage(force, dt);
       if (dmg <= 0) continue;
-      this.damage(a.rover, a.part, dmg);
-      this.damage(b.rover, b.part, dmg);
+      // crashes mostly shake parts loose (bond stress) and only partly break them (HP)
+      this.damage(a.rover, a.part, dmg * CRASH_HP_SHARE, dmg);
+      this.damage(b.rover, b.part, dmg * CRASH_HP_SHARE, dmg);
     }
   }
   /** Parts of the two machines that are really touching right now (from the physics engine's contacts). */

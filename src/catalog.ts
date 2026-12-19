@@ -47,6 +47,9 @@ export interface Part {
   grip?: number;
   /** Fastest speed this wheel can roll the machine (normal driving, before boost). */
   topSpeed?: number;
+  // ── Holding strength (every part) ──
+  /** How well this part is bolted to its neighbours. Each bond between two parts is as strong as the weaker one. */
+  hold?: number;
   // ── Armor ──
   /** Fraction (0..1) of incoming damage this part blocks. 0.3 = blocks 30%. */
   defense?: number;
@@ -57,6 +60,11 @@ export interface Part {
 }
 /** Extra stats a part can have (everything that is not the basic name/HP/mass info). */
 type Extra = Pick<Part, 'atk' | 'hitsPerSec' | 'energyPerHit' | 'power' | 'energyCap' | 'grip' | 'topSpeed' | 'defense'>;
+/**
+ * v0.1.7: every part's HP is 3× the original numbers, so a single crash can't pop a part off.
+ * (The numbers in the PARTS list below are the original ones; this multiplies them.)
+ */
+export const HP_SCALE = 3;
 const p = (
   id: PartId,
   name: string,
@@ -72,7 +80,7 @@ const p = (
   id,
   name,
   category,
-  hp,
+  hp: hp * HP_SCALE,
   mass,
   price,
   unlock,
@@ -132,6 +140,15 @@ export const PARTS: Part[] = [
   p('axle', 'Mini axle', 'Drive', 32, 0.32, 21, 1, 0x909fa6, 'Structural axle adapter for now.'),
 ];
 export const BY_ID = Object.fromEntries(PARTS.map((p) => [p.id, p])) as Record<PartId, Part>;
+/**
+ * Holding strength per part (v0.1.7). Crashes mostly shake parts loose by stressing these bonds;
+ * a bond snaps when its stress passes its strength. Soft materials hold weakly, metal/wood strongly.
+ */
+const HOLD: Record<PartId, number> = {
+  core: 140, sugar: 30, wood: 90, cardboard: 50, stick: 60, cap: 55, tire: 75, track: 90,
+  battery: 70, motor: 75, can: 95, ram: 60, drill: 85, saw: 80, gear: 80, axle: 70,
+};
+for (const part of PARTS) part.hold = HOLD[part.id];
 export interface Cell {
   x: number;
   y: number;
@@ -207,7 +224,9 @@ export function ready(cells: Cell[]): string | null {
 export const rank = (xp: number) => 1 + Math.floor(xp / 100);
 /** Upgrade bonus per level above 1: +22% HP and +20% tool ATK for each LV. */
 export const HP_PER_LEVEL = 0.22,
-  ATK_PER_LEVEL = 0.2;
+  ATK_PER_LEVEL = 0.2,
+  /** +15% holding strength per upgrade level */
+  HOLD_PER_LEVEL = 0.15;
 /**
  * The real numbers for one part at an upgrade level (what the UI should show).
  * Stats a part does not have come back as 0.
@@ -230,6 +249,8 @@ export function partStats(id: PartId, level = 1) {
     grip: p.grip || 0,
     topSpeed: p.topSpeed || 0,
     defense: p.defense || 0,
+    /** how well it's bolted on (bond strength) */
+    hold: (p.hold || 0) * (1 + HOLD_PER_LEVEL * up),
   };
 }
 /** Base energy every machine has, before batteries add their energyCap. */

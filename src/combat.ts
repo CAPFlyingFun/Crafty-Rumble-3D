@@ -23,7 +23,14 @@ export const CRASH_FORCE_THRESHOLD = 150;
  */
 export const CRASH_DAMAGE_PER_IMPULSE = 1.2;
 /** One crash can never do more than this to one part (stops freak physics spikes one-shotting parts). */
-export const CRASH_DAMAGE_MAX = 12;
+export const CRASH_DAMAGE_MAX = 8;
+/**
+ * v0.1.7 bonds: a crash mostly SHAKES PARTS LOOSE (bond stress) and only partly breaks them (HP).
+ * Of a crash's damage, this share goes to the part's HP; the full amount goes to its bonds as stress.
+ */
+export const CRASH_HP_SHARE = 0.4;
+/** Tools grind and drill: full damage to HP, plus this small share as stress on the hit part's bonds. */
+export const TOOL_BOND_SHARE = 0.15;
 
 /** Share of damage a part blocks (0 = none, 0.3 = 30%). */
 export function defenseOf(id: PartId) {
