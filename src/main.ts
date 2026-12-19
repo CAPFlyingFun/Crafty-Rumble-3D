@@ -17,7 +17,7 @@ import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
 import './style.css';
 
-const VERSION='v0.1.5';
+const VERSION='v0.1.6';
 const app=document.getElementById(import.meta.env.MODE==='inline'?'cr-inline-root-011':'app') as HTMLDivElement;
 const STORE='crafty-rumble-v0.1';
 
@@ -350,6 +350,6 @@ async function init(){
  requestAnimationFrame(loop)}
 init();
 if(import.meta.env.PROD&&import.meta.env.MODE!=='inline'&&location.protocol.startsWith('http')){
- const manifest=document.createElement('link');manifest.rel='manifest';manifest.href='./manifest.webmanifest';document.head.append(manifest);
+ // the manifest + icons are linked in index.html (iPhone reads the apple-touch-icon when you Add to Home Screen)
  if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
 }
