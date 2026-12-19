@@ -143,7 +143,16 @@ body.dragging-part{cursor:grabbing}
 .hp i,.thin i{display:block;height:100%;transition:width .15s}
 .you .hp i{background:#7FE06A}
 .rival .hp i{background:#FF7C6B;margin-left:auto}
-.thin i.struct{background:#FFD866}
+/* small core badge next to the HP % (v0.1.7): the core is the part you must not lose */
+.plate-top{align-items:center;gap:6px}
+.plate-top b{margin-right:auto}
+.plate.rival .plate-top b{margin-right:0;margin-left:auto}
+.core-chip{display:inline-flex;align-items:center;gap:3px;background:var(--ink);border-radius:8px;padding:1px 6px 1px 3px;font-size:10px;line-height:14px}
+.core-chip em{font-style:normal;color:#CFE3DA}
+.core-ico{width:10px;height:10px;border-radius:3px;background:#9FBBAF;box-shadow:inset 0 0 0 2px #5E7F72;flex:none}
+.core-chip.low{background:#7A1E1E}
+.core-chip.low em{color:#FFB3A8}
+.core-chip.low .core-ico{background:#FF7C6B;box-shadow:inset 0 0 0 2px #A83A2E}
 .thin i.energy{background:#5FD3F3}
 .rival .thin i{margin-left:auto}
 .rival-av{background:var(--purple);color:#fff}

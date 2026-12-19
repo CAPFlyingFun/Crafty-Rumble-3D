@@ -15,6 +15,10 @@ export type PartId =
   | 'saw'
   | 'gear'
   | 'axle';
+/**
+ * One buildable part. Every part has HP and Mass; the other stats only matter for some part types
+ * (v0.1.7 battle redo). Agents A (driving) and D (Workshop) read these exact field names.
+ */
 export interface Part {
   id: PartId;
   name: string;
@@ -24,10 +28,35 @@ export interface Part {
   price: number;
   unlock: number;
   color: number;
-  damage?: number;
-  energy?: number;
   desc: string;
+  // ── Tools (ram / drill / saw) ──
+  /** ATK: damage dealt by one hit (before the target part's defense). */
+  atk?: number;
+  /** How many hits the tool lands per second while it touches the enemy. */
+  hitsPerSec?: number;
+  /** Energy spent each time the tool lands a hit. */
+  energyPerHit?: number;
+  // ── Motor ──
+  /** Drive strength of a motor (bigger = stronger push). */
+  power?: number;
+  // ── Battery ──
+  /** Energy this battery adds to the machine's energy pool. */
+  energyCap?: number;
+  // ── Wheels (cap / tire / track) ──
+  /** Wheel friction against the ground (bigger = more traction). */
+  grip?: number;
+  /** Fastest speed this wheel can roll the machine (normal driving, before boost). */
+  topSpeed?: number;
+  // ── Armor ──
+  /** Fraction (0..1) of incoming damage this part blocks. 0.3 = blocks 30%. */
+  defense?: number;
+  /** Old name, kept so older code still works: damage per second = atk × hitsPerSec (filled in automatically). */
+  damage?: number;
+  /** Old name: tool energy per second = energyPerHit × hitsPerSec (filled in automatically). */
+  energy?: number;
 }
+/** Extra stats a part can have (everything that is not the basic name/HP/mass info). */
+type Extra = Pick<Part, 'atk' | 'hitsPerSec' | 'energyPerHit' | 'power' | 'energyCap' | 'grip' | 'topSpeed' | 'defense'>;
 const p = (
   id: PartId,
   name: string,
@@ -38,46 +67,67 @@ const p = (
   unlock: number,
   color: number,
   desc: string,
-  damage?: number,
-  energy?: number,
-): Part => ({ id, name, category, hp, mass, price, unlock, color, desc, damage, energy });
+  extra: Extra = {},
+): Part => ({
+  id,
+  name,
+  category,
+  hp,
+  mass,
+  price,
+  unlock,
+  color,
+  desc,
+  ...extra,
+  // per-second helpers for older code (Workshop DPS etc.)
+  damage: extra.atk && extra.hitsPerSec ? extra.atk * extra.hitsPerSec : undefined,
+  energy: extra.energyPerHit && extra.hitsPerSec ? extra.energyPerHit * extra.hitsPerSec : undefined,
+});
 export const PARTS: Part[] = [
-  p('core', 'Starter core', 'Frame', 110, 2.3, 0, 1, 0x9fbbaf, 'Keep this alive! The heart of your vehicle.'),
+  // Frame / armor parts. `defense` = share of damage blocked.
+  p('core', 'Starter core', 'Frame', 110, 2.3, 0, 1, 0x9fbbaf, 'Keep this alive! The heart of your vehicle.', {
+    defense: 0.2,
+  }),
   p('sugar', 'Sugar cube', 'Frame', 18, 0.24, 8, 1, 0xfff3d6, 'Light and crumbly; very fragile.'),
-  p('wood', 'Wood cube', 'Frame', 46, 0.55, 20, 1, 0xb77e46, 'Tougher, heavier structural block.'),
+  p('wood', 'Wood cube', 'Frame', 46, 0.55, 20, 1, 0xb77e46, 'Tougher, heavier structural block.', {
+    defense: 0.1,
+  }),
   p('cardboard', 'Cardboard cube', 'Frame', 25, 0.17, 9, 1, 0xbfa47b, 'Lightweight and forgiving.'),
-  p(
-    'stick',
-    'Craft-stick frame',
-    'Frame',
-    38,
-    0.36,
-    14,
-    1,
-    0xd0a06a,
-    'A compact cross-braced frame segment.',
-  ),
-  p('cap', 'Bottle-cap wheel', 'Drive', 32, 0.4, 18, 1, 0xd94c3d, 'Starter wheel made from a metal cap.'),
-  p('tire', 'Rubber tire', 'Drive', 60, 0.72, 52, 2, 0x303536, 'Better traction and durability.'),
-  p('track', 'Mini tracked wheel', 'Drive', 86, 1.18, 85, 3, 0x4f5c55, 'Heavy, high-traction rolling unit.'),
-  p('battery', 'Toy battery', 'Power', 42, 0.55, 27, 1, 0x64ac94, 'Adds energy capacity.'),
-  p('motor', 'Toy motor', 'Power', 35, 0.52, 28, 1, 0x9baab0, 'Electric drive motor.'),
-  p('can', 'Soda-can armor', 'Frame', 53, 0.38, 31, 1, 0xb0bec5, 'Thin metal shielding.'),
-  p('ram', 'Toothpick ram', 'Tool', 30, 0.22, 17, 1, 0xdab688, 'Passive little spikes.', 8, 0.35),
-  p(
-    'drill',
-    'Twist drill',
-    'Tool',
-    50,
-    0.72,
-    65,
-    1,
-    0xe6aa60,
-    'Steady contact damage and dirt removal.',
-    22,
-    1.8,
-  ),
-  p('saw', 'Rotary blade', 'Tool', 44, 0.6, 77, 3, 0xb4c5c7, 'Fast contact damage.', 27, 2.6),
+  p('stick', 'Craft-stick frame', 'Frame', 38, 0.36, 14, 1, 0xd0a06a, 'A compact cross-braced frame segment.'),
+  // Wheels: `grip` = friction, `topSpeed` = how fast they roll the machine.
+  p('cap', 'Bottle-cap wheel', 'Drive', 32, 0.4, 18, 1, 0xd94c3d, 'Starter wheel made from a metal cap.', {
+    grip: 0.9,
+    topSpeed: 3.1,
+  }),
+  p('tire', 'Rubber tire', 'Drive', 60, 0.72, 52, 2, 0x303536, 'Better traction and durability.', {
+    grip: 1.2,
+    topSpeed: 3.4,
+  }),
+  p('track', 'Mini tracked wheel', 'Drive', 86, 1.18, 85, 3, 0x4f5c55, 'Heavy, high-traction rolling unit.', {
+    grip: 1.4,
+    topSpeed: 2.6,
+  }),
+  // Power parts.
+  p('battery', 'Toy battery', 'Power', 42, 0.55, 27, 1, 0x64ac94, 'Adds energy capacity.', { energyCap: 50 }),
+  p('motor', 'Toy motor', 'Power', 35, 0.52, 28, 1, 0x9baab0, 'Electric drive motor.', { power: 30 }),
+  p('can', 'Soda-can armor', 'Frame', 53, 0.38, 31, 1, 0xb0bec5, 'Thin metal shielding.', { defense: 0.3 }),
+  // Tools: ATK per hit × hits per second = damage per second (ram 8, drill 22, saw 27 — same as v0.1.6).
+  // energyPerHit × hitsPerSec ≈ the old energy-per-second (ram 0.35, drill 1.8, saw 2.6).
+  p('ram', 'Toothpick ram', 'Tool', 30, 0.22, 17, 1, 0xdab688, 'Passive little spikes.', {
+    atk: 4,
+    hitsPerSec: 2,
+    energyPerHit: 0.175,
+  }),
+  p('drill', 'Twist drill', 'Tool', 50, 0.72, 65, 1, 0xe6aa60, 'Steady contact damage and dirt removal.', {
+    atk: 4.4,
+    hitsPerSec: 5,
+    energyPerHit: 0.36,
+  }),
+  p('saw', 'Rotary blade', 'Tool', 44, 0.6, 77, 3, 0xb4c5c7, 'Fast contact damage.', {
+    atk: 9,
+    hitsPerSec: 3,
+    energyPerHit: 0.87,
+  }),
   p('gear', 'Brass gear', 'Drive', 34, 0.38, 39, 2, 0xc2924a, 'Decorative transmission block for now.'),
   p('axle', 'Mini axle', 'Drive', 32, 0.32, 21, 1, 0x909fa6, 'Structural axle adapter for now.'),
 ];
@@ -155,20 +205,61 @@ export function ready(cells: Cell[]): string | null {
   );
 }
 export const rank = (xp: number) => 1 + Math.floor(xp / 100);
+/** Upgrade bonus per level above 1: +22% HP and +20% tool ATK for each LV. */
+export const HP_PER_LEVEL = 0.22,
+  ATK_PER_LEVEL = 0.2;
+/**
+ * The real numbers for one part at an upgrade level (what the UI should show).
+ * Stats a part does not have come back as 0.
+ */
+export function partStats(id: PartId, level = 1) {
+  const p = BY_ID[id],
+    up = Math.max(0, level - 1),
+    atk = (p.atk || 0) * (1 + ATK_PER_LEVEL * up),
+    hitsPerSec = p.hitsPerSec || 0;
+  return {
+    hp: p.hp * (1 + HP_PER_LEVEL * up),
+    mass: p.mass,
+    atk,
+    hitsPerSec,
+    /** damage per second = ATK × hits per second */
+    dps: atk * hitsPerSec,
+    energyPerHit: p.energyPerHit || 0,
+    power: p.power || 0,
+    energyCap: p.energyCap || 0,
+    grip: p.grip || 0,
+    topSpeed: p.topSpeed || 0,
+    defense: p.defense || 0,
+  };
+}
+/** Base energy every machine has, before batteries add their energyCap. */
+export const BASE_ENERGY = 50;
+/**
+ * Totals for a whole machine (Workshop top bar).
+ * grip / topSpeed are averages over the wheels; energy = base + every battery's energyCap.
+ */
 export function stats(cells: Cell[], levels: Partial<Record<PartId, number>> = {}) {
-  return cells.reduce(
+  const t = cells.reduce(
     (a, c) => {
-      const p = BY_ID[c.id],
-        lv = levels[c.id] || 1;
+      const s = partStats(c.id, levels[c.id] || 1),
+        isWheel = wheel(c.id);
       return {
-        hp: a.hp + p.hp * (1 + 0.22 * (lv - 1)),
-        mass: a.mass + p.mass,
-        dps: a.dps + (p.damage || 0) * (1 + 0.2 * (lv - 1)),
-        wheels: a.wheels + Number(wheel(c.id)),
+        hp: a.hp + s.hp,
+        mass: a.mass + s.mass,
+        dps: a.dps + s.dps,
+        atk: a.atk + s.atk,
+        power: a.power + s.power,
+        energy: a.energy + s.energyCap,
+        wheels: a.wheels + Number(isWheel),
+        grip: a.grip + (isWheel ? s.grip : 0),
+        topSpeed: a.topSpeed + (isWheel ? s.topSpeed : 0),
       };
     },
-    { hp: 0, mass: 0, dps: 0, wheels: 0 },
+    { hp: 0, mass: 0, dps: 0, atk: 0, power: 0, energy: BASE_ENERGY, wheels: 0, grip: 0, topSpeed: 0 },
   );
+  // turn the wheel sums into averages (0 when there are no wheels)
+  const n = Math.max(1, t.wheels);
+  return { ...t, grip: t.grip / n, topSpeed: t.topSpeed / n };
 }
 export interface Save {
   credits: number;

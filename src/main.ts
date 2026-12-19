@@ -165,9 +165,11 @@ function garage(){const s=stats(blueprint(),save.levels),c=commander();return `<
 </div>`}
 
 // ───────────── BATTLE ─────────────
-function plate(side:'you'|'rival'){const you=side==='you';return `<div class="plate ${side}">
- ${you?'<div class="avatar">YOU</div>':''}<div class="plate-body"><div class="plate-top">${you?'<b>You</b><span id="pHP">100%</span>':'<span id="eHP">100%</span><b>Rival bot</b>'}</div>
- <div class="hp"><i id="${you?'pBar':'eBar'}" style="width:100%"></i></div><div class="thin"><i id="${you?'pStruct':'eStruct'}" class="struct" style="width:100%"></i></div><div class="thin"><i id="${you?'pEnergy':'eEnergy'}" class="energy" style="width:100%"></i></div></div>
+// Battle name plate (v0.1.7): big bar = whole-machine HP (every part's HP added up), small core badge = the core's HP,
+// thin blue bar = energy. Losing the core loses the match at once, so the badge turns red when the core is low.
+function plate(side:'you'|'rival'){const you=side==='you',k=you?'p':'e';return `<div class="plate ${side}">
+ ${you?'<div class="avatar">YOU</div>':''}<div class="plate-body"><div class="plate-top">${you?`<b>You</b><span class="core-chip" id="${k}CoreChip" title="Core HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span><span id="${k}HP">100%</span>`:`<span id="${k}HP">100%</span><span class="core-chip" id="${k}CoreChip" title="Core HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span><b>Rival bot</b>`}</div>
+ <div class="hp"><i id="${k}Bar" style="width:100%"></i></div><div class="thin"><i id="${k}Energy" class="energy" style="width:100%"></i></div></div>
  ${you?'':'<div class="avatar rival-av">BOT</div>'}</div>`}
 function arena(){const auto=driving()==='auto';return `<div class="screen arena">
  <div class="scene" id="canvasMount"></div>
@@ -255,8 +257,11 @@ function payout(){if(!match?.result||rewarded)return;rewarded=true;if(sandbox||t
 function pct(el:string,val:number){const node=$(el);if(node)node.style.width=Math.max(0,Math.min(100,val))+'%'}
 function hud(){if(!match)return;const p=match.player,e=match.enemy,t=Math.ceil(match.time),time=$('time');if(!time)return;
  time.textContent=Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
- $('pHP')!.textContent=Math.round(100*p.core.hp/p.core.max)+'%';$('eHP')!.textContent=Math.round(100*e.core.hp/e.core.max)+'%';
- pct('pBar',100*p.core.hp/p.core.max);pct('eBar',100*e.core.hp/e.core.max);pct('pStruct',100*p.remaining);pct('eStruct',100*e.remaining);pct('pEnergy',100*p.energy/p.maxEnergy);pct('eEnergy',100*e.energy/e.maxEnergy)}
+ for(const [k,r] of [['p',p],['e',e]] as const){
+  const whole=100*r.remaining,core=100*r.core.hp/r.core.max; // whole machine % and core %
+  $(k+'HP')!.textContent=Math.round(whole)+'%';pct(k+'Bar',whole);
+  $(k+'Core')!.textContent=Math.round(core)+'%';$(k+'CoreChip')?.classList.toggle('low',core<35);
+  pct(k+'Energy',100*r.energy/r.maxEnergy)}}
 
 app.addEventListener('click',e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('button');if(!b||b.disabled)return;const d=b.dataset;
  if(d.page){if(page==='arena')leave(d.page as Page);settings=false;page=d.page as Page;render();return}

@@ -1,0 +1,59 @@
+/**
+ * Combat rules (v0.1.7 battle redo) — the numbers and little formulas for damage.
+ * Match (simulation.ts) calls these; keeping them here makes the rules easy to find and tune.
+ *
+ * Two ways a part gets hurt:
+ *  1. Tool hits — a ram/drill/saw lands a hit of `atk` damage, `hitsPerSec` times a second,
+ *     but only on a part its damage rays really touch.
+ *  2. Crashes — when two machines slam together, the physics engine reports how hard
+ *     (a contact force). Force above CRASH_FORCE_THRESHOLD turns into damage; gentle pushing does nothing.
+ * In both cases the part that is hit blocks some of it with its `defense`.
+ */
+import { BY_ID, partStats, type PartId } from './catalog';
+
+/**
+ * Crash force (in physics force units, about "newtons") that counts as a real hit.
+ * Below this — rolling into each other, steady pushing — no damage at all.
+ * The physics engine only reports contacts above this, so it is also the event threshold.
+ */
+export const CRASH_FORCE_THRESHOLD = 150;
+/**
+ * How much damage each unit of extra *impulse* (force above the threshold × time) does.
+ * Using impulse (force × time) keeps damage the same however long a physics step is.
+ */
+export const CRASH_DAMAGE_PER_IMPULSE = 1.2;
+/** One crash can never do more than this to one part (stops freak physics spikes one-shotting parts). */
+export const CRASH_DAMAGE_MAX = 12;
+
+/** Share of damage a part blocks (0 = none, 0.3 = 30%). */
+export function defenseOf(id: PartId) {
+  return Math.min(0.95, Math.max(0, BY_ID[id].defense || 0));
+}
+/** Damage that gets through after the hit part's defense. */
+export function afterDefense(id: PartId, raw: number) {
+  return raw * (1 - defenseOf(id));
+}
+/**
+ * Raw crash damage (before defense) for one contact.
+ * @param force total contact force between the two parts during one physics step
+ * @param dt    length of that physics step in seconds
+ */
+export function crashDamage(force: number, dt: number) {
+  const extra = force - CRASH_FORCE_THRESHOLD;
+  if (extra <= 0) return 0;
+  return Math.min(CRASH_DAMAGE_MAX, extra * dt * CRASH_DAMAGE_PER_IMPULSE);
+}
+/** A tool's numbers at an upgrade level: damage per hit, seconds between hits, energy per hit. */
+export function toolStats(id: PartId, level = 1) {
+  const s = partStats(id, level);
+  return { atk: s.atk, interval: s.hitsPerSec > 0 ? 1 / s.hitsPerSec : Infinity, energyPerHit: s.energyPerHit };
+}
+/** One recent hit, for floating damage numbers: where (world x/y), how much, and when (match seconds). */
+export interface HitMark {
+  x: number;
+  y: number;
+  amount: number;
+  time: number;
+}
+/** How long a hit stays in Match.hits (seconds). */
+export const HIT_MARK_SECONDS = 1.2;
