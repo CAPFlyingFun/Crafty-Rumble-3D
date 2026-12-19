@@ -1,5 +1,6 @@
 /* Crafty Rumble 3D — landscape game UI (Craft Clash–style layout, backyard theme) */
 :root{
+  --side-w:clamp(200px,27vw,256px); /* Workshop parts sidebar width (the 3D build area starts right after it) */
   --navy:#1E2A44; --navy-2:#2C3B5E; --navy-3:#33456E; --ink:#0F1830; --muted:#B9C6E4;
   --yellow:#FFC83D; --yellow-d:#C48A12; --orange:#E06A1F; --orange-d:#A2440C;
   --purple:#6A4CD6; --purple-d:#3F2A93; --green:#5CC94A; --green-d:#3A8F2B;
@@ -91,9 +92,11 @@ svg{display:block}
 /* ---------- WORKSHOP ---------- */
 .garage{background:repeating-linear-gradient(90deg,#8A5A34 0 46px,#7F5230 46px 48px)}
 .garage h1,.shop h1{margin:0;font-size:26px;text-shadow:0 3px 0 #4B2C14}
-.statbar{display:flex;gap:10px;border-radius:12px;padding:7px 12px;font-size:12px;font-weight:800;color:var(--muted)}
+/* Workshop totals: one line, never wraps (labels small and muted, numbers bigger and white) */
+.statbar{display:flex;gap:9px;border-radius:12px;padding:7px 11px;font-size:11px;font-weight:800;color:var(--muted);white-space:nowrap}
+.statbar span{display:flex;align-items:baseline;gap:3px}
 .statbar b{color:#fff;font-size:14px}
-.sidebar{position:absolute;left:var(--sl);top:calc(var(--st) + 56px);bottom:var(--sb);width:clamp(200px,25vw,240px);background:var(--navy);border-radius:16px;box-shadow:0 4px 0 var(--ink);padding:8px;display:flex;flex-direction:column;gap:6px}
+.sidebar{position:absolute;left:var(--sl);top:calc(var(--st) + 56px);bottom:var(--sb);width:var(--side-w);background:var(--navy);border-radius:16px;box-shadow:0 4px 0 var(--ink);padding:8px;display:flex;flex-direction:column;gap:6px}
 .tabs2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .tabs2.inline{display:flex;margin-left:6px}
 .tabs2 button{height:34px;border-radius:9px;background:var(--navy-2);font-weight:800;font-size:13px;padding:0 14px}
@@ -101,14 +104,27 @@ svg{display:block}
 .cats{display:flex;gap:4px}
 .cats button{flex:1;height:30px;border-radius:8px;background:var(--navy-2);color:#C9D4EC;font-weight:800;font-size:11px}
 .cats button.on{background:var(--blue);color:#fff;font-weight:900}
-.partgrid{flex:1;min-height:0;overflow-y:auto;display:grid;grid-template-columns:1fr 1fr;gap:6px;align-content:start;touch-action:pan-y}
-.part{min-height:70px;border-radius:11px;background:var(--navy-2);padding:6px;text-align:left;display:flex;flex-direction:column;gap:3px;cursor:grab;touch-action:pan-y;border:2px solid transparent}
+/* Parts list. grid-auto-rows:max-content lets each row be as tall as its tallest card
+   (before, rows were squeezed to the 70px minimum and long names pushed text out of the card).
+   Top/bottom: 6px of empty padding that fades out (mask), so a card scrolling under the tabs fades
+   away softly instead of being sliced. At the very top the fade only covers empty padding.
+   scroll-snap (proximity = gentle) makes a flicked list come to rest with a card's top edge lined up. */
+.partgrid{flex:1;min-height:0;overflow-y:auto;display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:max-content;gap:6px;align-content:start;touch-action:pan-y;
+  padding:6px 0;scroll-padding:6px 0;scroll-snap-type:y proximity;overscroll-behavior:contain;
+  -webkit-mask-image:linear-gradient(transparent,#000 6px,#000 calc(100% - 6px),transparent);mask-image:linear-gradient(transparent,#000 6px,#000 calc(100% - 6px),transparent)}
+.part{min-height:70px;min-width:0;scroll-snap-align:start;border-radius:11px;background:var(--navy-2);padding:5px 6px 6px;text-align:left;display:flex;flex-direction:column;gap:3px;cursor:grab;touch-action:pan-y;border:2px solid transparent}
 .part.active{border-color:var(--yellow);background:var(--navy-3)}
 .part.locked{opacity:.55;cursor:not-allowed}
-.part b{font-size:12px;line-height:1.1}
-.part span{font-size:11px;color:#C9D4EC;display:flex;align-items:center;gap:3px}
-.part span svg{width:12px;height:12px}
-.swatch{display:block;flex:none;width:24px;height:24px;border-radius:6px;background:var(--part-color);border:3px solid var(--ink)}
+/* row 1: swatch on the left, "×2 · LV 1" (or trophy need) on the right */
+.part-top{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.part-own{font-size:10px;font-weight:800;color:#C9D4EC;display:flex;align-items:center;gap:2px;white-space:nowrap}
+.part-own svg{width:11px;height:11px}
+/* row 2: name may wrap onto 2 lines; long single words break instead of spilling */
+.part-name{font-size:12px;line-height:1.15;overflow-wrap:anywhere}
+/* row 3: small stat chips; they wrap to a new line if the card is narrow */
+.part-stats{display:flex;flex-wrap:wrap;gap:2px;margin-top:auto}
+.part-stats em{font-style:normal;font-size:10px;font-weight:800;line-height:1;color:#E4ECFF;background:#0F183066;border-radius:5px;padding:3px;white-space:nowrap}
+.swatch{display:block;flex:none;width:20px;height:20px;border-radius:6px;background:var(--part-color);border:3px solid var(--ink)}
 .swatch.big{width:42px;height:42px;border-radius:10px}
 .build-seg button{flex:1}
 .cmdlist{display:flex;flex-direction:column;gap:6px;overflow-y:auto}
@@ -117,7 +133,7 @@ svg{display:block}
 .cmd b{display:block;font-size:13px}
 .cmd small{display:block;font-size:11px;color:var(--muted)}
 .cmd em{display:block;font-style:normal;font-size:11px;color:var(--gold);font-weight:800}
-.build{position:absolute;left:calc(var(--sl) + clamp(200px,25vw,240px) + 10px);right:var(--sr);top:calc(var(--st) + 56px);bottom:var(--sb);background:#2B3A63;border-radius:16px;box-shadow:0 4px 0 var(--ink);overflow:hidden}
+.build{position:absolute;left:calc(var(--sl) + var(--side-w) + 10px);right:var(--sr);top:calc(var(--st) + 56px);bottom:var(--sb);background:#2B3A63;border-radius:16px;box-shadow:0 4px 0 var(--ink);overflow:hidden}
 .build.drop-target{box-shadow:0 4px 0 var(--ink),inset 0 0 0 3px #FFC83Dcc}
 .view-tools{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px;z-index:1}
 .build-bar{position:absolute;left:8px;right:8px;bottom:8px;display:flex;gap:8px;align-items:center;z-index:1}
@@ -229,4 +245,9 @@ body.dragging-part{cursor:grabbing}
   .slot{height:38px}
   .road{height:52px}
   .commander-card .portrait{width:38px;height:38px}
+  /* Workshop sidebar: slimmer tabs so more part cards fit */
+  .sidebar{gap:5px;padding:7px}
+  .sidebar .tabs2 button{height:28px;font-size:12px}
+  .cats button{height:26px}
+  .build-seg button{height:28px}
 }

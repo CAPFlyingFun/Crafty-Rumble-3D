@@ -132,15 +132,70 @@ function home(){const c=commander(),{m,pct}=trophyRoad();return `<div class="scr
 
 // ───────────── WORKSHOP ─────────────
 const CAT_LABEL={Frame:'Frame',Drive:'Wheels',Power:'Power',Tool:'Tools'} as const;
+
+// ── Part stats for the Workshop ──
+// Agent B is adding these optional stat fields to Part (src/catalog.ts). We describe them here as
+// optional too, so this code compiles both BEFORE and AFTER that change. If a field is missing we
+// fall back to sensible starting numbers (the same ones written in docs/BATTLE-REDO-PLAN.md).
+type PartWithStats=(typeof PARTS)[number]&{
+ atk?:number;hitsPerSec?:number;energyPerHit?:number; // tools: damage per hit, hits per second, energy per hit
+ power?:number;energyCap?:number;                       // motor drive strength, battery energy
+ grip?:number;topSpeed?:number;                         // wheels: friction and top speed
+ defense?:number;                                       // armor: 0..1 = share of damage blocked
+};
+const partInfo=(id:PartId)=>BY_ID[id] as PartWithStats;   // cast ONCE here, use everywhere below
+const GRIP_FALLBACK:Partial<Record<PartId,number>>={cap:.9,tire:1.2,track:1.4};
+const DEF_FALLBACK:Partial<Record<PartId,number>>={can:.30,wood:.10,core:.20};
+const hpScale=(lv:number)=>1+.22*(lv-1);   // same upgrade rule as stats() in catalog.ts
+const atkScale=(lv:number)=>1+.2*(lv-1);   // tools also hit harder per level
+// Damage per second of one tool at a level. ATK × hits/s when B's fields exist, otherwise the old `damage` (already per second).
+function toolDps(id:PartId,lv:number){const p=partInfo(id);if(p.category!=='Tool')return 0;
+ const perSec=p.atk!=null&&p.hitsPerSec!=null?p.atk*p.hitsPerSec:(p.damage||0);return perSec*atkScale(lv)}
+const motorPower=(id:PartId)=>{const p=partInfo(id);return id==='motor'?(p.power??30):(p.power??0)};
+const wheelGrip=(id:PartId)=>partInfo(id).grip??GRIP_FALLBACK[id]??0;
+const partDefense=(id:PartId)=>partInfo(id).defense??DEF_FALLBACK[id]??0;
+// Turns 1.20 → "1.2" and 0.90 → "0.9" (no extra zeros).
+const num=(n:number,d=1)=>String(Number(n.toFixed(d)));
+
+// The ONE key stat shown next to HP on a part card: [label, value].
+function keyStat(id:PartId,lv:number):[string,string]{const p=partInfo(id);
+ if(p.category==='Tool')return p.atk!=null?['ATK',num(p.atk*atkScale(lv))]:['ATK',num(toolDps(id,lv))+'/s'];
+ if(id==='battery'||p.energyCap!=null)return ['NRG',num(p.energyCap??50,0)];
+ if(id==='motor'||p.power!=null)return ['PWR',num(motorPower(id),0)];
+ if(p.category==='Drive')return ['GRIP',num(wheelGrip(id))];
+ if(partDefense(id)>0)return ['DEF',Math.round(partDefense(id)*100)+'%'];
+ return ['MASS',num(p.mass,2)];   // plain frame blocks: weight is what matters
+}
+
+// Totals for the whole machine, shown in the Workshop top bar.
+function buildTotals(cells:Cell[]){const lv=(id:PartId)=>save.levels[id]||1;let grip=0,wheels=0;
+ for(const c of cells){const g=wheelGrip(c.id);if(g>0){grip+=g;wheels++}}
+ return {
+  hp:cells.reduce((a,c)=>a+partInfo(c.id).hp*hpScale(lv(c.id)),0),
+  mass:cells.reduce((a,c)=>a+partInfo(c.id).mass,0),
+  dps:cells.reduce((a,c)=>a+toolDps(c.id,lv(c.id)),0),
+  power:cells.reduce((a,c)=>a+motorPower(c.id),0),
+  grip:wheels?grip/wheels:0,          // average grip of all wheels (0 = no wheels yet)
+ }}
+
+// One card in the parts list. Layout (top to bottom):
+//   row 1: colour swatch ........ "×2 · LV 1"  (or the trophy needed, if locked)
+//   row 2: part name (may wrap to 2 lines — the card simply grows taller)
+//   row 3: small stat chips: "HP 18"  "GRIP 0.9"
 function partCard(id:PartId){const p=BY_ID[id],lv=save.levels[id]||1,ok=available(id),left=sandbox?'∞':String(Math.max(0,owned(id)-count(id)));
- return `<button data-select="${id}" class="part ${selection===id?'active':''} ${ok?'':'locked'}" style="--part-color:${hex(p.color)}"><i class="swatch"></i><b>${p.name}</b><span>${ok?`×${left} · LV ${lv}`:`${ICON.trophy}${fmt(TROPHY_NEED[p.unlock]??0)}`}</span></button>`}
+ const [label,value]=keyStat(id,lv);
+ const corner=ok?`×${left} · LV ${lv}`:`${ICON.trophy}${fmt(TROPHY_NEED[p.unlock]??0)}`;
+ return `<button data-select="${id}" class="part ${selection===id?'active':''} ${ok?'':'locked'}" style="--part-color:${hex(p.color)}">
+ <span class="part-top"><i class="swatch"></i><span class="part-own">${corner}</span></span>
+ <b class="part-name">${p.name}</b>
+ <span class="part-stats"><em>HP ${fmt(p.hp*hpScale(lv))}</em><em>${label} ${value}</em></span></button>`}
 function editorButtons(){const tools:[EditorMode,string][]=save.build==='Fixed'?[['replace','Replace']]:[['place','Attach'],['move','Move'],['remove','Remove'],['replace','Replace']];
  return `<div class="seg">${tools.map(([id,n])=>`<button data-edit="${id}" class="${editMode===id?'active':''}" aria-pressed="${editMode===id}">${n}</button>`).join('')}</div>`}
 function editorHint(){return editMode==='move'?'Drag a block onto another face.':editMode==='remove'?'Tap a block to remove it.':editMode==='replace'?'Drag a part onto a block to swap it.':'Drag a part onto your machine.'}
-function garage(){const s=stats(blueprint(),save.levels),c=commander();return `<div class="screen garage">
+function garage(){const s=buildTotals(blueprint()),c=commander();return `<div class="screen garage">
  <div class="topbar">
   <div class="row-gap"><button class="icon-btn" data-page="home" aria-label="Back to home">${ICON.back}</button><h1 class="lil">Workshop</h1>${sandbox?'<span class="tag">Sandbox</span>':''}</div>
-  <div class="row-gap"><div class="statbar"><span>HP <b>${fmt(s.hp)}</b></span><span>Mass <b>${s.mass.toFixed(1)}</b></span><span>DPS <b>${fmt(s.dps)}</b></span><span>Wheels <b>${s.wheels}</b></span></div>${currencies()}</div>
+  <div class="row-gap"><div class="statbar" aria-label="Machine totals"><span>HP <b>${fmt(s.hp)}</b></span><span>Mass <b>${s.mass.toFixed(1)}</b></span><span>DPS <b>${fmt(s.dps)}</b></span><span>PWR <b>${fmt(s.power)}</b></span><span>Grip <b>${s.grip?num(s.grip):'–'}</b></span></div>${currencies()}</div>
  </div>
  <aside class="sidebar">
   <div class="tabs2"><button data-side="parts" class="${sideTab==='parts'?'on':''}">Parts</button><button data-side="commander" class="${sideTab==='commander'?'on':''}">Commander</button></div>
