@@ -1,0 +1,76 @@
+/*
+ * Per-part collision shapes, built from each part's own 3D model.
+ *
+ * Before v0.1.4 every part used the same invisible cube (or a ball for wheels),
+ * so a thin toothpick ram or a round battery still collided like a full block.
+ * Machines bumped into empty air and rode up onto each other ("floating").
+ *
+ * Now:
+ *  - Wheels get a smooth CYLINDER (a disc whose axle points sideways) sized to
+ *    the tire's real radius and width, so they touch where the rubber is.
+ *  - Every other part gets a CONVEX HULL of its model's vertices: think of
+ *    shrink-wrapping the model in plastic. Spikes, cones and round cans get
+ *    their real outline instead of a cube.
+ *
+ * The same points also draw the optional debug outlines (Settings → Collision shapes).
+ */
+import * as R from '@dimforge/rapier3d-compat';
+import * as T from 'three';
+import {ConvexGeometry} from 'three/addons/geometries/ConvexGeometry.js';
+import {CELL,type PartId} from './catalog';
+import {createPart} from './parts';
+
+/** Wheel discs, in part-model units (1 = one grid cell); scaled by CELL below. */
+const WHEELS:Partial<Record<PartId,{radius:number;halfWidth:number;y:number}>>={
+ cap:{radius:.6,halfWidth:.16,y:-.12},   // bottle cap incl. its teeth
+ tire:{radius:.65,halfWidth:.23,y:-.10}  // rubber tire incl. its tread
+};
+
+/** Shared switch for the debug outlines (read every frame, so it works mid-battle). */
+export const collisionDebug={show:false};
+
+const hullCache=new Map<PartId,Float32Array>();
+/**
+ * All the vertices of a part's model, in the part's own space (already scaled by CELL),
+ * de-duplicated. Built once per part type and cached.
+ */
+function hullPoints(id:PartId):Float32Array{
+ const cached=hullCache.get(id);if(cached)return cached;
+ const model=createPart(id);model.updateMatrixWorld(true);
+ const seen=new Set<string>(),pts:number[]=[],v=new T.Vector3();
+ model.traverse(o=>{
+  if(!(o instanceof T.Mesh))return;
+  const pos=o.geometry.getAttribute('position');
+  for(let i=0;i<pos.count;i++){
+   v.fromBufferAttribute(pos,i).applyMatrix4(o.matrixWorld);
+   const k=`${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`;   // skip repeated corners
+   if(seen.has(k))continue;seen.add(k);pts.push(v.x,v.y,v.z);
+  }
+ });
+ const out=new Float32Array(pts);hullCache.set(id,out);return out;
+}
+/** Rival machines face the other way (the model is turned 180° around Y), so mirror x and z. */
+function faced(points:Float32Array,face:number){if(face>0)return points;const p=new Float32Array(points);for(let i=0;i<p.length;i+=3){p[i]=-p[i];p[i+2]=-p[i+2]}return p}
+
+// Rapier cylinders stand upright (axis = Y). Wheels need the axis along Z (sideways), so tip them 90° around X.
+const SIDEWAYS={x:Math.SQRT1_2,y:0,z:0,w:Math.SQRT1_2};
+
+/**
+ * The collider for one part, placed at `offset` (the part's spot on the machine, in physics units).
+ * Falls back to a cube only if a hull can't be built (shouldn't happen with the current models).
+ */
+export function partCollider(id:PartId,face:number,offset:{x:number;y:number;z:number}):R.ColliderDesc{
+ const wheel=WHEELS[id];
+ if(wheel)return R.ColliderDesc.cylinder(wheel.halfWidth*CELL,wheel.radius*CELL).setRotation(SIDEWAYS).setTranslation(offset.x,offset.y+wheel.y*CELL,offset.z);
+ const hull=R.ColliderDesc.convexHull(faced(hullPoints(id),face));
+ return (hull??R.ColliderDesc.cuboid(CELL*.43,CELL*.43,CELL*.43)).setTranslation(offset.x,offset.y,offset.z);
+}
+
+/** See-through outline of the same shape, for the debug view. Positioned like the collider. */
+export function partOutline(id:PartId,face:number,offset:{x:number;y:number;z:number}):T.LineSegments{
+ const wheel=WHEELS[id];let geo:T.BufferGeometry;
+ if(wheel){geo=new T.CylinderGeometry(wheel.radius*CELL,wheel.radius*CELL,wheel.halfWidth*2*CELL,20,1);geo.rotateX(Math.PI/2);geo.translate(0,wheel.y*CELL,0)}
+ else{const p=faced(hullPoints(id),face),vs:T.Vector3[]=[];for(let i=0;i<p.length;i+=3)vs.push(new T.Vector3(p[i],p[i+1],p[i+2]));geo=new ConvexGeometry(vs)}
+ const lines=new T.LineSegments(new T.EdgesGeometry(geo,20),new T.LineBasicMaterial({color:id==='core'?0xffd866:0x7fe06a,depthTest:false,transparent:true,opacity:.9}));
+ geo.dispose();lines.position.set(offset.x,offset.y,offset.z);lines.renderOrder=50;lines.visible=collisionDebug.show;return lines;
+}

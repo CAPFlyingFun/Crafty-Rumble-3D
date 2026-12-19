@@ -14,9 +14,10 @@ import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,ready,copyC
 import {View} from './view';
 import {WorkshopEditor,type EditorMode} from './editor';
 import {Match,STEP} from './simulation';
+import {collisionDebug} from './collision';
 import './style.css';
 
-const VERSION='v0.1.3';
+const VERSION='v0.1.4';
 const app=document.getElementById(import.meta.env.MODE==='inline'?'cr-inline-root-011':'app') as HTMLDivElement;
 const STORE='crafty-rumble-v0.1';
 
@@ -40,6 +41,7 @@ interface Chest {kind:'wood';readyAt:number|null}   // readyAt null = waiting to
 interface FullSave extends Save {gems:number;trophies:number;chests:Chest[];commander:CommanderId}
 const freshSave=():FullSave=>({...fresh(),gems:0,trophies:0,chests:[],commander:'rusty'});
 let save:FullSave=freshSave();
+try{collisionDebug.show=localStorage.getItem('crafty-rumble-debug-colliders')==='on'}catch{}
 try{const raw=localStorage.getItem(STORE);if(raw){const s=JSON.parse(raw);
  if(s?.blueprints&&s.mode&&s.inventory&&s.levels&&Number.isFinite(s.credits)&&!validate(s.blueprints.Fixed)&&!validate(s.blueprints.Free)){
   // Upgrade an older save: keep everything, add the new currencies.
@@ -208,6 +210,7 @@ function shop(){const upgrade=shopTab==='upgrades';return `<div class="screen sh
 function settingsModal(){return `<div class="modal-bg"><section class="modal card"><div class="row-gap spread"><h2 class="lil">Settings</h2><button class="icon-btn small" data-act="settings" aria-label="Close">✕</button></div>
  <label class="setting">Battle driving<select data-setting="drive"><option value="manual" ${driving()==='manual'?'selected':''}>Manual</option><option value="auto" ${driving()==='auto'?'selected':''}>Auto (AI drives)</option></select></label>
  <label class="setting">Graphics quality<select data-setting="quality">${(['auto','low','high'] as const).map(v=>`<option value="${v}" ${save.quality===v?'selected':''}>${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
+ <label class="setting">Show collision shapes (debug)<select data-setting="collision"><option value="off" ${!collisionDebug.show?'selected':''}>Off</option><option value="on" ${collisionDebug.show?'selected':''}>On</option></select></label>
  <label class="setting">Sandbox (all parts, no rewards)<select data-setting="sandbox"><option value="off" ${!sandbox?'selected':''}>Off</option><option value="on" ${sandbox?'selected':''}>On</option></select></label>
  <p class="small">${VERSION} · progress is saved on this device · no real-money purchases</p>
  <button class="btn green lil" data-act="settings">Done</button></section></div>`}
@@ -286,6 +289,7 @@ app.addEventListener('click',e=>{const b=(e.target as HTMLElement).closest<HTMLB
 app.addEventListener('change',e=>{const a=e.target as HTMLSelectElement,k=a.dataset.setting;
  if(k==='drive'){save.mode.landscape=a.value as 'auto'|'manual';if(match)match.auto=driving()==='auto'}
  else if(k==='quality')save.quality=a.value as Save['quality'];
+ else if(k==='collision'){collisionDebug.show=a.value==='on';try{localStorage.setItem('crafty-rumble-debug-colliders',a.value)}catch{}}
  else if(k==='sandbox'){sandbox=a.value==='on';if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);editor?.reset()}
  persist();render()});
 

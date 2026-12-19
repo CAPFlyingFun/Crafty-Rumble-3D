@@ -3,9 +3,10 @@ import * as T from 'three';
 import {type Cell,type PartId,BY_ID,CELL,copyCells,connected,key,wheel,resultFor,STARTER} from './catalog';
 import {createPart} from './parts';
 import {Terrain,seed} from './terrain';
+import {partCollider,partOutline,collisionDebug} from './collision';
 export const MATCH_SECONDS=120, STEP=1/60;
 export interface Input {drive:number;tool:boolean;boost:boolean}
-interface Live {cell:Cell;hp:number;max:number;mesh:T.Group;collider:R.Collider;active:boolean}
+interface Live {cell:Cell;hp:number;max:number;mesh:T.Group;collider:R.Collider;outline:T.LineSegments;active:boolean}
 interface Debris {body:R.RigidBody;mesh:T.Group;time:number}
 type V3={x:number;y:number;z:number};
 export class Rover {
@@ -13,8 +14,11 @@ export class Rover {
  this.facing=face;
  this.body=world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x,1.05,0).enabledTranslations(true,true,false).enabledRotations(false,false,true).setLinearDamping(.8).setAngularDamping(2.2).setCcdEnabled(true));
  for(const cell of copyCells(cells)){const p=BY_ID[cell.id],max=p.hp*(1+.22*((levels[p.id]||1)-1));const mesh=createPart(cell.id);mesh.position.set(cell.x*CELL*face,cell.y*CELL,cell.z*CELL);if(face<0)mesh.rotation.y=Math.PI;if(face<0 && wheel(cell.id)){mesh.traverse(o=>{if(o instanceof T.Mesh && o.material instanceof T.MeshStandardMaterial && o.material.color.r>o.material.color.g*1.3){const material=o.material.clone();material.color.setHex(0x5598ad);o.material=material}})}this.root.add(mesh);
- const isWheel=wheel(cell.id),shape=isWheel?R.ColliderDesc.ball(CELL*.49):R.ColliderDesc.cuboid(CELL*.43,CELL*.43,CELL*.43);const col=world.createCollider(shape.setTranslation(cell.x*CELL*face,cell.y*CELL-(isWheel?.08:0),cell.z*CELL).setDensity(p.mass*4).setFriction(isWheel?.12:.48).setRestitution(.08),this.body);
- this.parts.push({cell,hp:max,max,mesh,collider:col,active:true});this.totalHP+=max}
+ // Collision shape built from this part's own model (v0.1.4): cylinders for wheels, convex hulls for everything else
+ const isWheel=wheel(cell.id),at={x:cell.x*CELL*face,y:cell.y*CELL,z:cell.z*CELL};
+ const col=world.createCollider(partCollider(cell.id,face,at).setDensity(p.mass*4).setFriction(isWheel?.12:.48).setRestitution(.08),this.body);
+ const outline=partOutline(cell.id,face,at);this.root.add(outline);
+ this.parts.push({cell,hp:max,max,mesh,collider:col,outline,active:true});this.totalHP+=max}
  this.maxEnergy=50+50*this.parts.filter(p=>p.cell.id==='battery').length;this.energy=this.maxEnergy;
  }
  get core(){return this.parts.find(p=>p.cell.id==='core')!}
@@ -28,7 +32,7 @@ export class Rover {
  if(pos.x>HALF_LIMIT||pos.x<-HALF_LIMIT){this.body.setTranslation({x:Math.max(-HALF_LIMIT,Math.min(HALF_LIMIT,pos.x)),y:pos.y,z:0},true);this.body.setLinvel({x:0,y:vel.y,z:0},true)}
  this.energy=Math.max(0,this.energy-dt*(Math.abs(drive)*(input.boost?1.15:.34)+(this.toolActive?.25:0)));
  }
- sync(){const p=this.body.translation(),q=this.body.rotation();this.root.position.set(p.x,p.y,p.z);this.root.quaternion.set(q.x,q.y,q.z,q.w);for(const part of this.active){if(wheel(part.cell.id))part.mesh.rotation.z=-this.spin;else if((part.cell.id==='drill'||part.cell.id==='saw')&&this.toolActive){const rotor=part.mesh.getObjectByName('rotor');if(rotor){if(part.cell.id==='drill')rotor.rotation.x+=.18;else rotor.rotation.z+=.12}}}}
+ sync(){const p=this.body.translation(),q=this.body.rotation();this.root.position.set(p.x,p.y,p.z);this.root.quaternion.set(q.x,q.y,q.z,q.w);for(const part of this.active){part.outline.visible=collisionDebug.show;if(wheel(part.cell.id))part.mesh.rotation.z=-this.spin;else if((part.cell.id==='drill'||part.cell.id==='saw')&&this.toolActive){const rotor=part.mesh.getObjectByName('rotor');if(rotor){if(part.cell.id==='drill')rotor.rotation.x+=.18;else rotor.rotation.z+=.12}}}}
 }
 const HALF_LIMIT=13.7;
 export class Match {
@@ -36,7 +40,7 @@ export class Match {
  this.world.timestep=STEP;this.terrain=new Terrain(this.world);this.scene.add(this.terrain.group);
  let enemy=copyCells(STARTER).map(c=>c.id==='ram'&&enemyTier>1?{...c,id:'drill' as const}:c);this.player=new Rover(this.world,cells,-4.6,1,levels);this.enemy=new Rover(this.world,enemy,4.6,-1);this.scene.add(this.player.root,this.enemy.root);this.player.sync();this.enemy.sync()
  }
- detach(rover:Rover,part:Live){if(!part.active)return;const pos=rover.position(part),q=rover.body.rotation(),v=rover.body.linvel();part.active=false;part.mesh.removeFromParent();this.world.removeCollider(part.collider,true);const b=this.world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(pos.x,pos.y,pos.z).setRotation(q).setLinvel(v.x+(seed(this.damageEvents+part.cell.x*13+part.cell.z*29)-.5)*.8,v.y+1.1,(seed(this.damageEvents+part.cell.y*17+40)-.5)*.8).setAngularDamping(.25));this.world.createCollider(R.ColliderDesc.cuboid(CELL*.38,CELL*.38,CELL*.38).setDensity(.4).setRestitution(.2),b);this.scene.add(part.mesh);this.debris.push({body:b,mesh:part.mesh,time:14})}
+ detach(rover:Rover,part:Live){if(!part.active)return;const pos=rover.position(part),q=rover.body.rotation(),v=rover.body.linvel();part.active=false;part.mesh.removeFromParent();part.outline.removeFromParent();this.world.removeCollider(part.collider,true);const b=this.world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(pos.x,pos.y,pos.z).setRotation(q).setLinvel(v.x+(seed(this.damageEvents+part.cell.x*13+part.cell.z*29)-.5)*.8,v.y+1.1,(seed(this.damageEvents+part.cell.y*17+40)-.5)*.8).setAngularDamping(.25));this.world.createCollider(partCollider(part.cell.id,rover.facing,{x:0,y:0,z:0}).setDensity(.4).setRestitution(.2),b);/* debris keeps its real shape too */this.scene.add(part.mesh);this.debris.push({body:b,mesh:part.mesh,time:14})}
  damage(rover:Rover,part:Live,dmg:number){if(!part.active||!dmg)return;part.hp=Math.max(0,part.hp-dmg);this.damageEvents++;this.lastHit=.14;this.hitPoint.copy(rover.position(part));if(part.hp===0&&part.cell.id!=='core'){this.detach(rover,part);const component=connected(rover.active.map(p=>p.cell));for(const p of rover.active)if(!component.has(key(p.cell)))this.detach(rover,p)}}
  strike(attacker:Rover,target:Rover,dt:number){if(!attacker.toolActive)return;for(const tool of attacker.active){let p=BY_ID[tool.cell.id];if(!p.damage)continue;const a=attacker.position(tool);let q=attacker.body.rotation();let tip=new T.Vector3(attacker.facing*CELL*.43,0,0).applyQuaternion(new T.Quaternion(q.x,q.y,q.z,q.w)).add(a);let candidates=target.active.map(b=>({b,d:target.position(b).distanceTo(tip)})).filter(x=>x.d<CELL*.92).sort((a,b)=>a.d-b.d);if(candidates.length){this.damage(target,candidates[0].b,p.damage*dt);attacker.energy=Math.max(0,attacker.energy-(p.energy||0)*dt)}if((tool.cell.id==='drill'||tool.cell.id==='saw')&&this.dirtCooldown<=0&&tip.y<this.terrain.at(tip.x)+CELL*.47){this.terrain.carve(tip.x);this.dirtCooldown=.13;attacker.energy=Math.max(0,attacker.energy-.5)} }}
  ai(rover:Rover,other:Rover):Input{const dx=other.x-rover.x;return {drive:Math.abs(dx)>1.65?Math.sign(dx):Math.sign(dx)*.52,tool:true,boost:Math.abs(dx)>5&&rover.energy>35}}

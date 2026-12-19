@@ -1,4 +1,4 @@
-# Crafty Rumble 3D — local playtest v0.1.3
+# Crafty Rumble 3D — local playtest v0.1.4
 
 An original mobile-first, side-view modular vehicle battle game. This is a review build, **not a published game**.
 
