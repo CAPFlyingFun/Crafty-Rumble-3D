@@ -11,6 +11,7 @@ import {
   wheel,
   resultFor,
   STARTER,
+  BASE_ENERGY,
 } from './catalog';
 import { createPart, TOOLS, WHEELS } from './parts';
 import { Terrain, seed } from './terrain';
@@ -192,7 +193,8 @@ export class Rover {
       }
       this.totalHP += max;
     }
-    this.maxEnergy = 50 + 50 * this.parts.filter((p) => p.cell.id === 'battery').length;
+    // energy = base + every battery's Energy stat (catalog.ts)
+    this.maxEnergy = BASE_ENERGY + this.parts.reduce((sum, p) => sum + (BY_ID[p.cell.id].energyCap ?? 0), 0);
     this.energy = this.maxEnergy;
   }
   get core() {
