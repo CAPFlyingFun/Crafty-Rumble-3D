@@ -31,6 +31,10 @@ export const CRASH_DAMAGE_MAX = 8;
 export const CRASH_HP_SHARE = 0.4;
 /** Tools grind and drill: full damage to HP, plus this small share as stress on the hit part's bonds. */
 export const TOOL_BOND_SHARE = 0.15;
+/** Weapons are built to hit things: a crash shakes a tool's bonds only this much (50%). */
+export const TOOL_CRASH_BOND_FACTOR = 0.5;
+/** Is this part a weapon (ram / drill / saw)? */
+export const isTool = (id: PartId) => (BY_ID[id].atk || 0) > 0;
 
 /** Share of damage a part blocks (0 = none, 0.3 = 30%). */
 export function defenseOf(id: PartId) {

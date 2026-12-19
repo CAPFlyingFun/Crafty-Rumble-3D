@@ -31,9 +31,9 @@ for(let i=0;i<60*121&&!m.result;i++)m.tick(STEP);assert(m.result);console.log('r
  assert(a.result,'match reaches a result');assert(a.reason,'result has a reason');assert(stall<40,'no 40 s stretch without any damage');a.dispose()}
 let other=new Match(STARTER,{});other.auto=false;other.input={drive:-1,tool:false,boost:false};const x=other.player.x;for(let i=0;i<60*3;i++)other.tick(STEP);assert(other.player.x<x-.25,'Reverse manual drive');other.dispose();
 // v0.1.7 bonds: HP is 3x, every part has holding strength, crashes shake parts loose by snapping bonds
-{const bm=new Match(STARTER,{});const front=bm.player.parts.find(p=>p.cell.id==='sugar')!;const ram=bm.player.parts.find(p=>p.cell.id==='ram')!;
- assert.equal(front.max,18*3,'HP is 3x');assert(bm.bonds.get(bm.player)!.length>=8,'bonds between touching parts');
- assert.equal(bm.bondsOf(bm.player,ram).length,1,'ram is held on by one bond (to the sugar cube)');
+{const bm=new Match(STARTER,{});const front=bm.player.parts.find(p=>p.cell.id==='stick')!;const ram=bm.player.parts.find(p=>p.cell.id==='ram')!;
+ assert.equal(front.max,38*3,'HP is 3x');assert(bm.bonds.get(bm.player)!.length>=8,'bonds between touching parts');
+ assert.equal(bm.bondsOf(bm.player,ram).length,1,'ram is held on by one bond (to the wood block)');
  const hpBefore=ram.hp;bm.stress(bm.player,ram,1000);assert.equal(ram.active,false,'snapping its only bond drops the ram');assert.equal(ram.hp,hpBefore,'a part that is shaken loose keeps its HP');
  assert.equal(bm.player.core.active,true);assert(bm.attached(bm.player).size===bm.player.active.length,'everything left is still bonded to the core');bm.dispose()}
 // weapon rule: losing every weapon ends the match (both = draw, one = the armed machine wins)
@@ -41,4 +41,5 @@ let other=new Match(STARTER,{});other.auto=false;other.input={drive:-1,tool:fals
  assert.equal(wm.result,'VICTORY','rival lost its only weapon -> you win');assert.match(wm.reason,/no weapons/);wm.dispose()}
 {const wm=new Match(STARTER,{});for(const r of [wm.player,wm.enemy])wm.damage(r,r.parts.find(p=>p.cell.id==='ram')!,99999);wm.tick(STEP);
  assert.equal(wm.result,'DRAW','both lost their weapons -> draw');wm.dispose()}
+{const tm=new Match(STARTER,{});const ram=tm.player.parts.find(p=>p.cell.id==='ram')!;assert.equal(tm.bondsOf(tm.player,ram)[0].max,BY_ID.ram.hold,'a weapon mount is as strong as the weapon');tm.dispose()}
 assert.equal(fresh().credits,300);console.log('PASS: connected construction, stats, progression, 120s match, energy, core outcomes, autonomous contact, detachable parts, dirt carving, manual reverse');

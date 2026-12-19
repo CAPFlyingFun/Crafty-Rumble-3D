@@ -48,6 +48,10 @@ try{const raw=localStorage.getItem(STORE);if(raw){const s=JSON.parse(raw);
   // Old saves unlocked parts by XP level, so give matching trophies so nothing gets re-locked.
   save={...s,gems:Number.isFinite(s.gems)?s.gems:0,trophies:Number.isFinite(s.trophies)?s.trophies:Math.max(0,(rank(s.xp)-1)*125),chests:Array.isArray(s.chests)?s.chests:[],commander:COMMANDERS.some(c=>c.id===s.commander)?s.commander:'rusty'};
  }}}catch{}
+// v0.1.7: the starter build now has a wood block behind the ram. Saves that still have the exact
+// old starter (sugar cube there) get the same swap, so nobody is stuck with the weak mount.
+{const old=JSON.stringify(STARTER.map(c=>c.x===1&&c.y===0&&c.z===0?{...c,id:'sugar'}:c));
+ for(const b of ['Fixed','Free'] as const)if(JSON.stringify(save.blueprints[b])===old){save.blueprints[b]=copyCells(STARTER);save.inventory.wood=Math.max(save.inventory.wood||0,5)}}
 const persist=()=>{try{localStorage.setItem(STORE,JSON.stringify(save))}catch{}};
 
 // ───────────── App state ─────────────

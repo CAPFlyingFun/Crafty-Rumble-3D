@@ -26,6 +26,8 @@ import {
   HIT_MARK_SECONDS,
   CRASH_HP_SHARE,
   TOOL_BOND_SHARE,
+  TOOL_CRASH_BOND_FACTOR,
+  isTool,
   type HitMark,
 } from './combat';
 import { think } from './ai';
@@ -458,7 +460,8 @@ export class Match {
         const a = rover.parts[i],
           b = rover.parts[j];
         if (!adjacent(a.cell, b.cell)) continue;
-        const max = Math.min(hold(a), hold(b));
+        // a weapon's mount is as strong as the weapon itself; any other bond = the weaker part
+        const max = isTool(a.cell.id) ? hold(a) : isTool(b.cell.id) ? hold(b) : Math.min(hold(a), hold(b));
         list.push({ a, b, hp: max, max });
       }
     this.bonds.set(rover, list);
@@ -609,8 +612,10 @@ export class Match {
       const dmg = crashDamage(force, dt);
       if (dmg <= 0) continue;
       // crashes mostly shake parts loose (bond stress) and only partly break them (HP)
-      this.damage(a.rover, a.part, dmg * CRASH_HP_SHARE, dmg);
-      this.damage(b.rover, b.part, dmg * CRASH_HP_SHARE, dmg);
+      // weapons resist being shaken loose (TOOL_CRASH_BOND_FACTOR)
+      const shake = (part: Live) => dmg * (isTool(part.cell.id) ? TOOL_CRASH_BOND_FACTOR : 1);
+      this.damage(a.rover, a.part, dmg * CRASH_HP_SHARE, shake(a.part));
+      this.damage(b.rover, b.part, dmg * CRASH_HP_SHARE, shake(b.part));
     }
   }
   /** Parts of the two machines that are really touching right now (from the physics engine's contacts). */

@@ -160,7 +160,7 @@ export const CELL = 0.56; // normalized physics units; visual micro-grid nominal
 export const STARTER: Cell[] = [
   { id: 'core', x: 0, y: 0, z: 0 },
   { id: 'stick', x: -1, y: 0, z: 0 },
-  { id: 'sugar', x: 1, y: 0, z: 0 },
+  { id: 'wood', x: 1, y: 0, z: 0 }, // v0.1.7: sturdy wood block holds the ram + front wheels (was sugar)
   { id: 'battery', x: 0, y: 1, z: 0 },
   { id: 'motor', x: -1, y: 1, z: 0 },
   { id: 'ram', x: 2, y: 0, z: 0 },
