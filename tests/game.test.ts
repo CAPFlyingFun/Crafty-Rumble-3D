@@ -23,10 +23,12 @@ let victim=m.player.parts.find(p=>p.active&&p.cell.id!=='core');assert(victim);
 m.damage(m.player,victim,9999);assert.equal(victim.active,false);assert(m.debris.length>0);assert.equal(connected(m.player.active.map(p=>p.cell)).size,m.player.active.length);
 let old=m.terrain.at(0);assert(m.terrain.carve(0));assert(m.terrain.at(0)<old);
 for(let i=0;i<60*121&&!m.result;i++)m.tick(STEP);assert(m.result);console.log('result',m.result,m.time,m.damageEvents);m.dispose();
-// Battle AI (ai.ts): auto vs auto must keep fighting (back off + charge) — damage may not go flat after the first clash.
-{const a=new Match(STARTER,{});for(let i=0;i<60*60&&!a.result;i++)a.tick(STEP);const half=a.damageEvents,hp=a.player.remaining+a.enemy.remaining;
-for(let i=0;i<60*61&&!a.result;i++)a.tick(STEP);console.log('AI second half',{events:a.damageEvents-half,hpLost:+(hp-a.player.remaining-a.enemy.remaining).toFixed(3),result:a.result});
-assert(a.damageEvents-half>=10,'Auto vs auto keeps dealing damage in the second half of the match');assert(hp-a.player.remaining-a.enemy.remaining>0.05,'Second-half damage is more than a scratch');a.dispose()}
+// Battle AI (ai.ts) + end rules: auto vs auto keeps fighting until a real decision
+// (core destroyed, weapon rule, or time up) — it must not stall in a no-damage push.
+{const a=new Match(STARTER,{});let lastDmg=0,last=0,stall=0;
+ for(let i=0;i<60*121&&!a.result;i++){a.tick(STEP);if(a.damageEvents!==lastDmg){lastDmg=a.damageEvents;last=a.elapsed}stall=Math.max(stall,a.elapsed-last)}
+ console.log('AI match',{result:a.result,reason:a.reason,at:+a.elapsed.toFixed(1),longestNoDamage:+stall.toFixed(1)});
+ assert(a.result,'match reaches a result');assert(a.reason,'result has a reason');assert(stall<40,'no 40 s stretch without any damage');a.dispose()}
 let other=new Match(STARTER,{});other.auto=false;other.input={drive:-1,tool:false,boost:false};const x=other.player.x;for(let i=0;i<60*3;i++)other.tick(STEP);assert(other.player.x<x-.25,'Reverse manual drive');other.dispose();
 // v0.1.7 bonds: HP is 3x, every part has holding strength, crashes shake parts loose by snapping bonds
 {const bm=new Match(STARTER,{});const front=bm.player.parts.find(p=>p.cell.id==='sugar')!;const ram=bm.player.parts.find(p=>p.cell.id==='ram')!;
@@ -34,4 +36,9 @@ let other=new Match(STARTER,{});other.auto=false;other.input={drive:-1,tool:fals
  assert.equal(bm.bondsOf(bm.player,ram).length,1,'ram is held on by one bond (to the sugar cube)');
  const hpBefore=ram.hp;bm.stress(bm.player,ram,1000);assert.equal(ram.active,false,'snapping its only bond drops the ram');assert.equal(ram.hp,hpBefore,'a part that is shaken loose keeps its HP');
  assert.equal(bm.player.core.active,true);assert(bm.attached(bm.player).size===bm.player.active.length,'everything left is still bonded to the core');bm.dispose()}
+// weapon rule: losing every weapon ends the match (both = draw, one = the armed machine wins)
+{const wm=new Match(STARTER,{});const ram=wm.enemy.parts.find(p=>p.cell.id==='ram')!;wm.damage(wm.enemy,ram,99999);wm.tick(STEP);
+ assert.equal(wm.result,'VICTORY','rival lost its only weapon -> you win');assert.match(wm.reason,/no weapons/);wm.dispose()}
+{const wm=new Match(STARTER,{});for(const r of [wm.player,wm.enemy])wm.damage(r,r.parts.find(p=>p.cell.id==='ram')!,99999);wm.tick(STEP);
+ assert.equal(wm.result,'DRAW','both lost their weapons -> draw');wm.dispose()}
 assert.equal(fresh().credits,300);console.log('PASS: connected construction, stats, progression, 120s match, energy, core outcomes, autonomous contact, detachable parts, dirt carving, manual reverse');

@@ -242,9 +242,9 @@ function arena(){const auto=driving()==='auto';return `<div class="screen arena"
 
 // ───────────── RESULTS ─────────────
 function results(){const r=match!.result!,title=r==='VICTORY'?'VICTORY!':r==='DEFEAT'?'DEFEAT':'DRAW',{m,pct}=trophyRoad();
- if(sandbox||testDrive)return `<div class="results"><h1 class="lil result-title ${r.toLowerCase()}">${title}</h1><div class="card note">${testDrive?'Test drive':'Sandbox match'} · no rewards</div><div class="row-gap"><button class="btn dark" data-page="garage">Workshop</button><button class="btn green lil" data-act="continue">Continue</button></div></div>`;
+ if(sandbox||testDrive)return `<div class="results"><h1 class="lil result-title ${r.toLowerCase()}">${title}</h1><div class="result-reason">${text(match!.reason)}</div><div class="card note">${testDrive?'Test drive':'Sandbox match'} · no rewards</div><div class="row-gap"><button class="btn dark" data-page="garage">Workshop</button><button class="btn green lil" data-act="continue">Continue</button></div></div>`;
  const g=lastRewards!;
- return `<div class="results"><h1 class="lil result-title ${r.toLowerCase()}">${title}</h1>
+ return `<div class="results"><h1 class="lil result-title ${r.toLowerCase()}">${title}</h1><div class="result-reason">${text(match!.reason)}</div>
  <div class="reward-list">
   <div class="reward">Coins<span class="chip-val coin">${ICON.coin}+${g.coins}</span></div>
   <div class="reward">Gems <small>win 6 · draw 2 · loss 1</small><span class="chip-val gem">${ICON.gem}+${g.gems}</span></div>

@@ -251,3 +251,4 @@ body.dragging-part{cursor:grabbing}
   .cats button{height:26px}
   .build-seg button{height:28px}
 }
+.result-reason{font-weight:900;font-size:14px;color:#DDE5F6;margin-top:-2px;text-shadow:0 1px 2px #0008}

@@ -350,6 +350,10 @@ export class Match {
   time = MATCH_SECONDS;
   elapsed = 0;
   result: null | 'VICTORY' | 'DEFEAT' | 'DRAW' = null;
+  /** Why the match ended, shown under the result title (e.g. "Core destroyed"). */
+  reason = '';
+  /** Did each machine start the match with at least one weapon? (for the weapon rule) */
+  armedAtStart = new Map<Rover, boolean>();
   lastHit = 0;
   input: Input = { drive: 0, tool: false, boost: false };
   auto = true;
@@ -394,6 +398,8 @@ export class Match {
       part.collider.setContactForceEventThreshold(CRASH_FORCE_THRESHOLD);
     }
     this.buildBonds(this.player);
+    this.armedAtStart.set(this.player, this.weapons(this.player) > 0);
+    this.armedAtStart.set(this.enemy, this.weapons(this.enemy) > 0);
     this.buildBonds(this.enemy);
     this.scene.add(this.player.root, this.enemy.root);
     this.player.sync();
@@ -662,8 +668,49 @@ export class Match {
     }
     p.sync();
     e.sync();
-    if (p.core.hp <= 0 || e.core.hp <= 0 || this.time <= 0)
+    this.decide();
+  }
+  /** How many damage-dealing parts (ram / drill / saw) a machine still has on. */
+  weapons(rover: Rover) {
+    return rover.active.filter((part) => (BY_ID[part.cell.id].atk || 0) > 0).length;
+  }
+  /**
+   * End-of-match rules, checked every step (first one that applies wins):
+   *  1. A core destroyed → that machine loses (both at once = draw).
+   *  2. Weapon rule (Joshua, v0.1.7): once a machine LOSES its last weapon during the match —
+   *     neither machine has a weapon left → DRAW; only one still has a weapon → that one WINS. Ends right away.
+   *     (A machine built with no weapon doesn't trigger this by itself; it can still win on HP.)
+   *  3. Time up → more whole-machine HP % wins (within 0.1% = draw).
+   */
+  decide() {
+    if (this.result) return;
+    const p = this.player,
+      e = this.enemy;
+    if (p.core.hp <= 0 || e.core.hp <= 0) {
       this.result = resultFor(p.core.hp, e.core.hp, p.remaining, e.remaining);
+      this.reason = p.core.hp <= 0 && e.core.hp <= 0 ? 'Both cores destroyed' : 'Core destroyed';
+      return;
+    }
+    const pw = this.weapons(p),
+      ew = this.weapons(e),
+      lostAll = (this.armedAtStart.get(p) && pw === 0) || (this.armedAtStart.get(e) && ew === 0);
+    if (lostAll) {
+      if (pw === 0 && ew === 0) {
+        this.result = 'DRAW';
+        this.reason = 'Both machines lost their weapons';
+      } else if (pw > 0) {
+        this.result = 'VICTORY';
+        this.reason = 'Rival has no weapons left';
+      } else {
+        this.result = 'DEFEAT';
+        this.reason = 'Your machine has no weapons left';
+      }
+      return;
+    }
+    if (this.time <= 0) {
+      this.result = resultFor(p.core.hp, e.core.hp, p.remaining, e.remaining);
+      this.reason = 'Time up · more HP left wins';
+    }
   }
   dispose() {
     this.terrain.dispose();
