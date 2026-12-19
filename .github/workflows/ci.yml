@@ -1,0 +1,51 @@
+# Runs on every push to any branch:
+#   install → test → build, and keeps the built game as a downloadable "playable-preview".
+# Only pushes to main also publish the game to GitHub Pages.
+name: Build, test and deploy
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:   # lets you re-run it by hand from the Actions tab
+
+permissions:
+  contents: read
+  pages: write         # needed to publish to GitHub Pages
+  id-token: write      # needed by deploy-pages to prove the request comes from this repo
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playable-preview
+          path: dist/
+      # Package the build for Pages (main only)
+      - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/
+
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

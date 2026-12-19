@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {editPlan,type Hit} from '../src/editor';
+import {type Cell,validate} from '../src/catalog';
+const core:Cell={id:'core',x:0,y:0,z:0},sugar:Cell={id:'sugar',x:1,y:0,z:0};
+const east:Hit={cell:core,normal:{x:1,y:0,z:0}},up:Hit={cell:core,normal:{x:0,y:1,z:0}},depth:Hit={cell:core,normal:{x:0,y:0,z:-1}};
+const allow=()=>true;
+let plan=editPlan([core],{mode:'place',part:'sugar',hit:east},allow);assert(plan.next);assert.deepEqual(plan.next,[core,sugar]);
+let p2=editPlan(plan.next,{mode:'move',part:'wood',source:sugar,hit:depth},allow);assert(p2.next);assert.equal(p2.next[1].id,'sugar');assert.equal(p2.next[1].z,-1);assert.equal(validate(p2.next),null);
+let p3=editPlan(p2.next,{mode:'replace',part:'drill',hit:{cell:p2.next[1],normal:{x:0,y:0,z:-1}}},allow,true);assert(p3.next);assert.equal(p3.next[1].id,'drill');
+assert(!editPlan([core],{mode:'place',part:'sugar',hit:up},()=>false).next);
+assert(!editPlan([core],{mode:'place',part:'sugar',hit:east},allow,true).next);
+assert(!editPlan([core],{mode:'remove',part:'sugar',hit:east},allow).next);
+const distal:Cell={id:'wood',x:2,y:0,z:0};assert(!editPlan([core,sugar,distal],{mode:'remove',part:'wood',hit:{cell:sugar,normal:east.normal}},allow).next);
+assert(!editPlan([core,sugar,distal],{mode:'move',part:'wood',source:sugar,hit:up},allow).next);
+let removal=editPlan([core,sugar,distal],{mode:'remove',part:'wood',hit:{cell:distal,normal:east.normal}},allow);assert(removal.next);assert.equal(removal.next.length,2);
+console.log('PASS: direct face attachment in X/Y/Z, moving blocks, fixed replacement, inventory and connectivity validation, protected core');
