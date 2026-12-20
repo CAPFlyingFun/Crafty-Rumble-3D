@@ -19,6 +19,9 @@ import {
 } from "./catalog";
 import { createPart, TOOLS, WHEELS } from "./parts";
 import { Terrain, seed } from "./terrain";
+// ── env: experimental hills arena (opt-in in Settings; flat arena otherwise) ──
+import { createTerrain } from "./environment/hills";
+// ── end env ──
 import { partCollider, partOutline, collisionDebug } from "./collision";
 import {
   afterDefense,
@@ -464,7 +467,8 @@ export class Rover {
         if (
           Math.sign(rim - vx) === Math.sign(drive) &&
           Math.abs(rim - vx) > SLIP_SPEED &&
-          w.wheelBody!.translation().y < r + 0.05
+          // ── env: ground height for the hills arena (always 0 on the flat arena, as before) ──
+          w.wheelBody!.translation().y < (_terrain?.assistHeight(w.wheelBody!.translation().x) ?? 0) + r + 0.05
         )
           this.body.addForce(
             {
@@ -647,7 +651,7 @@ export class Match {
     rivalCells?: Cell[],
   ) {
     this.world.timestep = STEP;
-    this.terrain = new Terrain(this.world);
+    this.terrain = createTerrain(this.world); // ── env: flat arena unless "Experimental: Hills" is on ──
     this.scene.add(this.terrain.group);
     // Rival grows step by step with your rank, so the next fight is always a bit harder but fair:
     //  tier 1 = starter (ram) · tier 2 = starter with every part at level 2 · tier 3 = swaps the ram for a drill
@@ -1308,6 +1312,7 @@ export class Match {
     // ── end weapons ──
     this.moveProjectiles(dt); // weapons: rubber bands fly and hit
     this.slams(dt); // weapons: flipped machines crash down on their own parts
+    this.terrain.afterStep(this.player, this.enemy, dt); // ── env: digging in the experimental hills arena (no-op on the flat arena) ──
     this.crashes(dt);
     // forget hits that are too old to show as floating numbers
     while (

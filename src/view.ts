@@ -10,29 +10,12 @@ import { Atmosphere } from './atmosphere';
 // ── weapons: combat effects (sparks, chips, dust, smoke, bands, beams, shake) ──
 import { CombatFX } from './fx/combatFx';
 // ── end weapons ──
-function texTree() {
-  let canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 256;
-  let c = canvas.getContext('2d')!;
-  c.fillStyle = '#5c5139';
-  c.fillRect(59, 105, 10, 141);
-  for (let i = 0; i < 320; i++) {
-    let x = 64 + (seed(i + 70) - 0.5) * 94,
-      y = 35 + seed(i + 44) * 126,
-      r = 4 + seed(i + 5) * 12;
-    let gradient = c.createRadialGradient(x - 4, y - 7, 2, x, y, r);
-    gradient.addColorStop(0, ['#8eaf65', '#648a48', '#527a42'][i % 3]);
-    gradient.addColorStop(1, '#36593b');
-    c.fillStyle = gradient;
-    c.beginPath();
-    c.ellipse(x, y, r, r * 0.7, seed(i + 25) * 3.14, 0, Math.PI * 2);
-    c.fill();
-  }
-  let t = new T.CanvasTexture(canvas);
-  t.colorSpace = T.SRGBColorSpace;
-  return t;
-}
+// ── env: backyard environment (ground, props, grass, creatures) ──
+import { buildBackdrop, buildHomeDiorama, type Backdrop } from './environment/backyard';
+import { currentEnvironment } from './environment/defs';
+import { qualityFromDetail, setQuality, setWind, tickWind } from './environment/wind';
+import { wind as skyWind } from './atmosphere/wind'; // lead: the weather's wind drives the grass
+// ── end env ──
 // ── sky: the old painted gradient sky (makeSky) was replaced by src/atmosphere/sky.ts ──
 export class View {
   renderer: T.WebGLRenderer;
@@ -44,7 +27,11 @@ export class View {
   workRadius = 1.7;
   environment = new T.Group();
   vehicle = new T.Group();
-  mode: 'workshop' | 'arena' = 'workshop';
+  mode: 'workshop' | 'arena' | 'home' = 'workshop';
+  // ── env ──
+  backdrop: Backdrop | null = null;
+  diorama: Backdrop | null = null;
+  // ── end env ──
   match: Match | null = null;
   yaw = 0.75;
   pitch = 0.46;
@@ -138,65 +125,26 @@ export class View {
   }
   buildEnv() {
     // ── sky: the flat painted backdrop plane was removed; src/atmosphere draws the sky now ──
-    for (let layer = 0; layer < 3; layer++) {
-      const g = new T.BufferGeometry(),
-        vs: number[] = [];
-      for (let x = -50; x < 50; x += 2) {
-        let y = (v: number) =>
-          2.3 + layer * 1.2 + Math.sin(v * 0.15 + layer * 2) * 1.6 + Math.sin(v * 0.27 + layer) * 0.81;
-        vs.push(x, -5, 0, x + 2, -5, 0, x + 2, y(x + 2), 0, x, -5, 0, x + 2, y(x + 2), 0, x, y(x), 0);
-      }
-      g.setAttribute('position', new T.Float32BufferAttribute(vs, 3));
-      const hills = new T.Mesh(
-        g,
-        new T.MeshBasicMaterial({ color: [0x708e76, 0x88a7a1, 0xa6bfc0][layer], side: T.DoubleSide }),
-      );
-      hills.position.z = -10 - layer * 7;
-      this.environment.add(hills);
-    }
-    const far = new T.Mesh(
-      new T.PlaneGeometry(68, 18),
-      new T.MeshStandardMaterial({ color: 0x617b42, roughness: 1 }),
-    );
-    far.rotation.x = -Math.PI / 2;
-    far.position.set(0, -0.36, -11);
-    this.environment.add(far);
-    const tree = texTree(),
-      treeMat = new T.MeshBasicMaterial({
-        map: tree,
-        transparent: true,
-        alphaTest: 0.35,
-        side: T.DoubleSide,
-        depthWrite: true,
-      });
-    for (let i = 0; i < 35; i++) {
-      let h = 2.9 + seed(i + 99) * 4.8;
-      let mesh = new T.Mesh(new T.PlaneGeometry(h * 0.5, h), treeMat);
-      mesh.position.set(-32 + seed(i + 30) * 64, h * 0.5 - 0.2, -5 - seed(i + 300) * 9);
-      this.environment.add(mesh);
-    }
-    // A few small rocks BEHIND the fighting strip (z < -1), never between the camera and the machines.
-    const rockGeo = new T.DodecahedronGeometry(0.31, 0);
-    const rockMat = new T.MeshStandardMaterial({ color: 0x979088, roughness: 0.95 });
-    const rocks = new T.InstancedMesh(rockGeo, rockMat, 24);
-    const o = new T.Object3D(),
-      col = new T.Color();
-    for (let i = 0; i < 24; i++) {
-      o.position.set((seed(i + 2) - 0.5) * 29, 0, -1.35 - seed(i + 91) * 0.55);
-      o.rotation.set(seed(i + 5), seed(i + 13), seed(i));
-      o.scale.setScalar(0.25 + seed(i + 72) * 0.4); // small, so they never hide the machines
-      o.updateMatrix();
-      rocks.setMatrixAt(i, o.matrix);
-      col.setHex(i % 2 ? 0x969183 : 0xb09f85);
-      rocks.setColorAt(i, col);
-    }
-    rocks.receiveShadow = true;
-    this.environment.add(rocks);
-    // (v0.1.7: the big foreground grass and the front rocks were removed — they hid the fight.)
+    // ── env: the backyard behind the arena (lawn, giant props, fence, creatures) — src/environment/ ──
+    // (v0.1.11: replaces the old hills, tree cards, flat far ground and rocks)
+    this.backdrop = buildBackdrop(currentEnvironment());
+    this.environment.add(this.backdrop.group);
+    // the Home screen's little round patch of backyard (shown instead of the Workshop plate)
+    this.diorama = buildHomeDiorama(currentEnvironment());
+    this.diorama.group.position.y = -0.53; // its lawn top sits where the Workshop plate's top is
+    this.diorama.group.visible = false;
+    this.stand.add(this.diorama.group);
+    // ── end env ──
   }
-  setMode(mode: 'workshop' | 'arena') {
+  setMode(mode: 'workshop' | 'arena' | 'home') {
     this.mode = mode;
-    this.workshop.visible = mode === 'workshop';
+    this.workshop.visible = mode !== 'arena';
+    // ── env: Home shows the machine on a patch of backyard; the Workshop keeps its midnight plate ──
+    if (this.diorama) {
+      this.diorama.group.visible = mode === 'home';
+      for (const o of this.stand.children) if (o !== this.diorama.group && !(o instanceof T.Mesh && o.geometry instanceof T.PlaneGeometry)) o.visible = mode !== 'home';
+    }
+    // ── end env ──
     this.environment.visible = mode === 'arena';
     this.scene.background = new T.Color(mode === 'workshop' ? 0x0c1424 : 0xabc9ce);
     this.scene.fog = mode === 'arena' ? new T.Fog(0xb9d1cd, 18, 48) : new T.Fog(0x0c1424, 13, 29);
@@ -261,8 +209,15 @@ export class View {
       this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(w, h, false);
     }
+    // ── env: wind clock + quality for grass/props/creatures ──
+    tickWind(this.clock);
+    // lead (v0.1.11): the grass leans with the weather's wind (sky 0.25 calm → 0.35 breeze; storms ~2)
+    setWind(Math.atan2(skyWind.z, skyWind.x), skyWind.now * 1.4);
+    setQuality(qualityFromDetail(detail));
+    if (this.mode === 'home') this.diorama?.update(this.clock, dt, 0);
+    // ── end env ──
     let half: number;
-    if (this.mode === 'workshop') {
+    if (this.mode !== 'arena') {
       half = Math.max(this.workRadius * 0.75, this.workRadius / aspect) / this.zoom;
       const r = 8;
       this.camera.position.set(
@@ -295,6 +250,10 @@ export class View {
       // ── end sky ──
       this.sun.target.position.set(this.camX, 0, 0);
       if (this.frame % 5 === 0) this.match.terrain.updateGeometry(this.clock, detail);
+      // ── env: dirt clods every frame; butterflies/motes follow the camera ──
+      this.match.terrain.tick(dt);
+      this.backdrop?.update(this.clock, dt, this.camX);
+      // ── end env ──
     } else half = 3;
     // ── weapons: combat effects + light screen shake (arena only) ──
     this.fx.group.visible = this.mode === 'arena';

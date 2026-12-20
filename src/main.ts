@@ -19,6 +19,9 @@ import {WorkshopEditor,type EditorMode} from './editor';
 import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
 import {UNLOCK_TROPHIES} from './catalog'; // ── parts ──
+// ── env: experimental hills arena toggle ──
+import {hillsEnabled,setHillsEnabled} from './environment/hills';
+// ── end env ──
 import './style.css';
 
 const VERSION='v0.1.10';
@@ -291,6 +294,8 @@ function settingsModal(){return `<div class="modal-bg"><section class="modal car
  <label class="setting">Graphics quality<select data-setting="quality">${(['auto','low','high'] as const).map(v=>`<option value="${v}" ${save.quality===v?'selected':''}>${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
  <label class="setting">Show collision shapes (debug)<select data-setting="collision"><option value="off" ${!collisionDebug.show?'selected':''}>Off</option><option value="on" ${collisionDebug.show?'selected':''}>On</option></select></label>
  <label class="setting">Sandbox (all parts, no rewards)<select data-setting="sandbox"><option value="off" ${!sandbox?'selected':''}>Off</option><option value="on" ${sandbox?'selected':''}>On</option></select></label>
+ <!-- ── env: experimental arena (next match) ── -->
+ <label class="setting">Experimental: Hills &amp; digging arena<select data-setting="hills"><option value="off" ${!hillsEnabled()?'selected':''}>Off</option><option value="on" ${hillsEnabled()?'selected':''}>On</option></select></label>
  <p class="small">${VERSION} · progress is saved on this device · no real-money purchases</p>
  <button class="btn green lil" data-act="settings">Done</button></section></div>`}
 
@@ -304,7 +309,7 @@ function render(){
  app.innerHTML=body+(settings&&page!=='garage'?settingsModal():'')+`<div class="rotate-cover"><div>${ICON.rotate}<b class="lil">Turn your phone sideways</b><span>Crafty Rumble plays in landscape</span></div></div>`;
  const tray=document.querySelector('.partgrid');if(tray)tray.scrollTop=trayScroll;
  const mount=$('canvasMount');if(mount){if(webGLError)mount.innerHTML=`<div class="notice">${text(webGLError)}</div>`;else mount.append(canvas)}
- if(view){view.quality=save.quality;if(page==='arena'&&match)view.setMode('arena');else{view.setMode('workshop');view.setBlueprint(blueprint())}}
+ if(view){view.quality=save.quality;if(page==='arena'&&match)view.setMode('arena');else{view.setMode(page==='home'?'home':'workshop');view.setBlueprint(blueprint())}} // ── env: Home = backyard diorama ──
  if(match&&page==='arena')hud();
 }
 function setCells(cells:Cell[]){if(sandbox)sandboxCells=cells;else{save.blueprints[save.build]=cells;persist()}view?.setBlueprint(cells);editor?.reset()}
@@ -375,6 +380,7 @@ app.addEventListener('change',e=>{const a=e.target as HTMLSelectElement,k=a.data
  if(k==='drive'){save.mode.landscape=a.value as 'auto'|'manual';if(match)match.auto=driving()==='auto'}
  else if(k==='quality')save.quality=a.value as Save['quality'];
  else if(k==='collision'){collisionDebug.show=a.value==='on';try{localStorage.setItem('crafty-rumble-debug-colliders',a.value)}catch{}}
+ else if(k==='hills')setHillsEnabled(a.value==='on'); // ── env: used from the next match ──
  else if(k==='sandbox'){sandbox=a.value==='on';if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);editor?.reset()}
  persist();render()});
 
