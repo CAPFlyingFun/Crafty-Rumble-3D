@@ -26,3 +26,9 @@ assert.equal(planAt(base,{x:1,y:0,z:0},'drill',allow,'replace').next?.[1].id,'dr
 assert.equal(wheelTouch([...base,{id:'cap',x:1,y:0,z:1}],{x:1,y:0,z:1})!==null,true);
 assert(!editPlan(base,{mode:'place',part:'cap',hit:{cell:base[2],normal:{x:1,y:0,z:0}}},allow).next,'drag-drop also refuses touching wheels');
 console.log('PASS: ghost placement with X/Y/Z nudges, touching wheels refused');
+// v0.1.9: remove waits for confirmation and explains why it can't
+assert.equal(planAt(base,{x:1,y:0,z:0},'wood',allow,'remove').next?.length,2,'remove plan drops the block');
+assert(!planAt([core,{id:'wood',x:1,y:0,z:0},{id:'wood',x:2,y:0,z:0}],{x:1,y:0,z:0},'wood',allow,'remove').next,'cannot remove a block others hang on');
+assert(!planAt(base,{x:0,y:0,z:0},'core',allow,'remove').next,'core stays');
+assert.equal(planAt(base,{x:1,y:0,z:1},'wood',()=>false,'place',undefined,()=>'You have no Wood cube left.').message,'You have no Wood cube left.');
+console.log('PASS: remove/replace confirmation plans and clear inventory messages');

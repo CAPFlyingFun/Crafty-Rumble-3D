@@ -49,11 +49,21 @@ export function planAt(
   target: Point,
   part: PartId,
   canUse: (part: PartId, count: number) => boolean,
-  mode: 'place' | 'move' | 'replace' = 'place',
+  mode: 'place' | 'move' | 'replace' | 'remove' = 'place',
   source?: Cell,
+  why?: (part: PartId) => string,
 ): EditPlan {
   const bad = (message: string): EditPlan => ({ target, part, next: null, message });
   let next = copyCells(cells);
+  if (mode === 'remove') {
+    const old = next.find((c) => same(c, target));
+    if (!old) return bad('Nothing here to remove.');
+    if (old.id === 'core') return bad('The core must stay in place.');
+    next = next.filter((c) => !same(c, target));
+    const issue = validate(next);
+    if (issue) return bad(issue === 'Every part must connect to the core.' ? 'Other parts hold on through this one. Remove those first.' : issue);
+    return { target, part: old.id, next, message: 'Remove ' + BY_ID[old.id].name + '?' };
+  }
   if (mode === 'replace') {
     const old = next.find((c) => same(c, target));
     if (!old) return bad('Move the ghost onto a block to swap it.');
@@ -71,7 +81,7 @@ export function planAt(
   const issue = validate(next) || wheelTouch(next, target);
   if (issue) return bad(issue === 'Every part must connect to the core.' ? 'Not touching your machine here.' : issue);
   if (mode !== 'move' && !canUse(part, next.filter((c) => c.id === part).length))
-    return bad('Part locked or insufficient inventory.');
+    return bad(why ? why(part) : 'Part locked or insufficient inventory.');
   return {
     target,
     part,
@@ -83,7 +93,7 @@ export function planAt(
 export interface Pending {
   target: Point;
   part: PartId;
-  mode: 'place' | 'move' | 'replace';
+  mode: 'place' | 'move' | 'replace' | 'remove';
   source?: Cell;
   plan: EditPlan;
 }
@@ -156,6 +166,8 @@ interface EditorHooks {
   active: () => boolean;
   /** Called whenever the ghost appears, moves or goes away (main.ts redraws the X/Y/Z panel). */
   pendingChanged?: (p: Pending | null) => void;
+  /** Why a part can't be used right now (locked, or none left), for the ghost's message. */
+  why?: (part: PartId) => string;
 }
 export class WorkshopEditor {
   /** True while main.ts is dragging a part from the tray; the editor's own hover preview pauses. */
@@ -299,10 +311,12 @@ export class WorkshopEditor {
   private refresh() {
     const p = this.pending;
     if (!p) return;
-    p.plan = planAt(this.hooks.cells(), p.target, p.part, this.hooks.allowed, p.mode, p.source);
+    p.plan = planAt(this.hooks.cells(), p.target, p.part, this.hooks.allowed, p.mode, p.source, this.hooks.why);
     this.lastKey = '';
     this.preview(p.plan);
-    this.axes.visible = true;
+    // remove: a red outline on the block (no X/Y/Z arrows, it isn't moving anywhere)
+    if (p.mode === 'remove') (this.outline.material as T.LineBasicMaterial).color.setHex(p.plan.next ? 0xff5a4e : 0xe3bd79);
+    this.axes.visible = p.mode !== 'remove';
     this.hooks.pendingChanged?.(p);
   }
   /** Move the ghost one grid block along x, y or z. */
@@ -577,8 +591,9 @@ export class WorkshopEditor {
       return;
     }
     // tapping a face in Attach / Replace makes a ghost too; Remove happens right away
-    if (mode === 'place' || mode === 'replace') this.hold(this.plan(d.hit, mode), mode);
-    else this.apply(this.plan(d.hit, mode));
+    // every change waits for ✓: Attach / Replace show the ghost, Remove outlines the block in red
+    if (mode === 'remove') this.hold({ target: { ...d.hit.cell }, part: d.hit.cell.id, next: null, message: '' }, 'remove');
+    else if (mode === 'place' || mode === 'replace') this.hold(this.plan(d.hit, mode), mode);
   };
   private onCancel = () => {
     this.down = null;

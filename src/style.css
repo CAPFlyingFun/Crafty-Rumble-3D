@@ -305,3 +305,9 @@ body.dragging-part{cursor:grabbing}
 .ghost-msg{font-size:10.5px}
 .ghost-actions{grid-template-columns:32px 1fr;gap:4px}
 .ghost-actions .btn{min-height:30px;font-size:13px;padding:0 6px}
+
+.ghost-msg.warn{color:#ffb36b}
+.ghost-panel .shop-link{min-height:28px;font-size:12px;padding:0 6px}
+.btn.red{background:#e0483d;color:#fff;box-shadow:0 4px 0 #8f2620}
+.ghost-actions .btn{white-space:nowrap}
+.ghost-panel{width:auto;min-width:118px;max-width:172px}

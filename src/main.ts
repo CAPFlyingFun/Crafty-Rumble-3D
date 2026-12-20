@@ -20,7 +20,7 @@ import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
 import './style.css';
 
-const VERSION='v0.1.8';
+const VERSION='v0.1.9';
 const app=document.getElementById(import.meta.env.MODE==='inline'?'cr-inline-root-011':'app') as HTMLDivElement;
 const STORE='crafty-rumble-v0.1';
 
@@ -202,11 +202,13 @@ function editorHint(){return editMode==='move'?'Drag a block onto another face.'
 // Ghost panel: after you drop or tap a part it waits as a see-through ghost. Nudge it one block at a
 // time with the X / Y / Z buttons (colours match the arrows on the ghost, like Blender), then ✓ Place or ✕.
 // Keyboard: ←/→ = X, ↑/↓ = Y, Q/E = Z, Enter = place, Esc = cancel.
-function ghostPanel(){const p=editor?.pending;if(!p)return '';const ok=!!p.plan.next;
+function ghostPanel(){const p=editor?.pending;if(!p)return '';const ok=!!p.plan.next,rm=p.mode==='remove',lacking=!ok&&p.plan.message.includes('Shop');
  const row=(axis:'x'|'y'|'z',minus:string,plus:string)=>`<div class="nudge-row ${axis}"><button data-nudge="${axis},-1" aria-label="${axis.toUpperCase()} minus">${minus}</button><b>${axis.toUpperCase()}</b><button data-nudge="${axis},1" aria-label="${axis.toUpperCase()} plus">${plus}</button></div>`;
- return `${row('x','◀','▶')}${row('y','▼','▲')}${row('z','↙','↗')}
- <div class="ghost-msg ${ok?'ok':'bad'}">${text(p.plan.message)}</div>
- <div class="ghost-actions"><button class="btn dark small" data-act="ghostCancel" aria-label="Cancel">✕</button><button class="btn green small" data-act="ghostPlace" ${ok?'':'disabled'}>✓ Place</button></div>`}
+ const label=rm?'✓ Remove':p.mode==='replace'?'✓ Swap':p.mode==='move'?'✓ Move':'✓ Place';
+ return `${rm?'':row('x','◀','▶')+row('y','▼','▲')+row('z','↙','↗')}
+ <div class="ghost-msg ${ok?(rm?'warn':'ok'):'bad'}">${text(p.plan.message)}</div>
+ ${lacking&&!sandbox?`<button class="btn yellow small shop-link" data-page="shop">Go to Shop</button>`:''}
+ <div class="ghost-actions"><button class="btn dark small" data-act="ghostCancel" aria-label="Cancel">✕</button><button class="btn ${rm?'red':'green'} small" data-act="ghostPlace" ${ok?'':'disabled'}>${label}</button></div>`}
 function syncGhostPanel(){const el=$('ghostPanel');if(el){el.innerHTML=ghostPanel();el.classList.toggle('on',!!editor?.pending)}}
 function garage(){const s=buildTotals(blueprint()),c=commander();return `<div class="screen garage">
  <div class="topbar">
@@ -341,7 +343,7 @@ app.addEventListener('click',e=>{const b=(e.target as HTMLElement).closest<HTMLB
  if(d.nudge){const [axis,step]=d.nudge.split(','),n=Number(step);editor?.nudge(axis==='x'?n:0,axis==='y'?n:0,axis==='z'?n:0);return}
  if(d.act==='ghostPlace'){editor?.confirm();syncGhostPanel();return}
  if(d.act==='ghostCancel'){editor?.clearPending();return}
- if(d.page){if(page==='arena')leave(d.page as Page);settings=false;page=d.page as Page;render();return}
+ if(d.page){if(page==='arena')leave(d.page as Page);if(page==='garage')editor?.reset();settings=false;page=d.page as Page;render();return}
  if(d.buy)return buy(d.buy as PartId);
  if(d.upgrade)return upgrade(d.upgrade as PartId);
  if(d.select){selection=d.select as PartId;if(!available(selection))toast(`Unlocks at ${fmt(TROPHY_NEED[BY_ID[selection].unlock]??0)} trophies`);setEdit(save.build==='Fixed'?'replace':'place');return}
@@ -470,6 +472,7 @@ async function init(){
    hint:msg=>{const el=$('editorHint');if(el)el.textContent=msg},
    orbit:(dx,dy)=>{viewGoal=null;if(view){view.yaw+=dx*.012;view.pitch=Math.max(-.3,Math.min(1.35,view.pitch+dy*.009))}},
    pendingChanged:()=>syncGhostPanel(),
+   why:id=>!available(id)?`${BY_ID[id].name} is locked: reach ${fmt(TROPHY_NEED[BY_ID[id].unlock]??0)} 🏆 on the Trophy Road.`:`You have no ${BY_ID[id].name} left. Buy one in the Shop (${fmt(BY_ID[id].price)} 🪙).`,
    zoom:factor=>{if(view)view.zoom=Math.max(.45,Math.min(2.3,view.zoom*factor))},active:()=>page==='garage'&&!settings});
   view.onFPS=n=>{fps=n;const el=$('fps');if(el)el.textContent=n+' FPS'};view.setBlueprint(blueprint())}
  catch(e){webGLError='WebGL could not start on this device. Try Safari or Chrome with hardware acceleration.';console.error(e)}
