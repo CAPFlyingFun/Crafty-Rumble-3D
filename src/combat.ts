@@ -115,7 +115,7 @@ export const MAX_PROJECTILES = 12;
  * Flipper slam: a flung machine that lands hard hurts the part it lands on. Damage = SLAM_DAMAGE for each
  * m/s of falling speed above SLAM_MIN_SPEED (before defense). Its bonds take SLAM_BOND_FACTOR × that.
  */
-export const SLAM_DAMAGE = 3,
+export const SLAM_DAMAGE = 6, // lead v0.1.11: was 3 (flipper fights ran to time-up)
   SLAM_MIN_SPEED = 1,
   SLAM_BOND_FACTOR = 1.5;
 /** Upper limit for a flipper's launch (m/s up) so an upgraded flipper can't throw a machine out of the arena. */

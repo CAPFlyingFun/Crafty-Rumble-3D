@@ -185,15 +185,15 @@ export const PARTS: Part[] = [
   }),
   p('stapler', 'Stapler smasher', 'Tool', 52, 0.95, 70, 2, 0x3b6fb6,
     'Slow, heavy CHOMP. Big hits that shake parts loose and shove the rival back. Heavy and hungry.', {
-    atk: 16, hitsPerSec: 0.6, energyPerHit: 2.6,
+    atk: 12, hitsPerSec: 0.55, energyPerHit: 2.6, // lead v0.1.11: was 16 / 0.6, before its jaw could reach past wheels
   }),
   p('tape', 'Tape roller', 'Tool', 40, 0.4, 30, 1, 0xe9e4cf,
     'Sticky! Each hit gums up the rival for 2 s: slower wheels, weaker pushes and a slower weapon. Low damage.', {
-    atk: 4, hitsPerSec: 2, energyPerHit: 0.25,
+    atk: 7, hitsPerSec: 2, energyPerHit: 0.25, // lead v0.1.11: was 4 (too weak alone)
   }),
   p('flipper', 'Spring flipper', 'Tool', 34, 0.6, 82, 3, 0x7fbf5a,
     'A spatula on a spring: FLINGS the rival into the air; it slams down on its own parts. Little direct damage.', {
-    atk: 6, hitsPerSec: 0.25, energyPerHit: 3,
+    atk: 9, hitsPerSec: 0.45, energyPerHit: 1.6, // lead v0.1.11: was 6 / 0.25 (fights ran to time-up)
   }),
   p('bander', 'Rubber-band shooter', 'Tool', 34, 0.3, 88, 3, 0xe0604a,
     'Shoots rubber bands from range. Hits before they reach you, but drinks energy and is flimsy.', {

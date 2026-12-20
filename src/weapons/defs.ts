@@ -43,6 +43,8 @@ export interface WeaponSpec {
   pierce?: number;
   /** Share of the hit part's defense (armor) this weapon ignores. 1 = armor does nothing. */
   armorPierce?: number;
+  /** lead (v0.1.11): share of a hit that lands when it strikes the rival's WEAPON (default CLASH_FACTOR 0.25). */
+  clash?: number;
   /** true: every ray lands its OWN hit (fork prongs). false: ATK is shared between touched parts. */
   perRay?: boolean;
   /** Shove the rival back on every hit (N·s impulse). The ram's 3.2 is the reference. */
@@ -94,7 +96,7 @@ export const WEAPONS: Partial<Record<PartId, WeaponSpec>> = {
   },
   stapler: { kind: "smash", preferredRange: 0, knockback: 3.2, bondShare: 0.35, pierce: 0.2, fx: "heavy", role: "Slow heavy smash" },
   tape: { kind: "melee", preferredRange: 0, sticky: { factor: 0.5, seconds: 2, weapon: 0.6 }, fx: "sticky", role: "Slows the rival" },
-  flipper: { kind: "flipper", preferredRange: 0, launch: { up: 4.2, spin: 1.8 }, knockback: 1.5, fx: "spring", role: "Launch & tip over" },
+  flipper: { kind: "flipper", preferredRange: 0, launch: { up: 3.4, spin: 1.1 }, clash: 0.6, knockback: 1.5, fx: "spring", role: "Launch & tip over" },
   bander: { kind: "projectile", reach: 5, preferredRange: 2.2, projectile: { speed: 6.8, gravity: 1, life: 1.6 }, fx: "rubber", role: "Ranged shooter" },
   magnifier: { kind: "beam", reach: 3, preferredRange: 1.6, beam: 3.2, sweep: 0.32, armorPierce: 1, fx: "heat", role: "Armor-melting beam" },
 };

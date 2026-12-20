@@ -1055,7 +1055,7 @@ export class Match {
           const clash = isTool(part.cell.id),
             share = w.perRay ? rays : 1 / hitParts.size,
             amount =
-              stat.atk * share * (clash ? CLASH_FACTOR : 1) * lightBonus(part.cell.id, w.lightBonus) * hitLuck();
+              stat.atk * share * (clash ? (w.clash ?? CLASH_FACTOR) : 1) * lightBonus(part.cell.id, w.lightBonus) * hitLuck();
           if (clash) attacker.clashAge = 0; // tells the AI it's stuck blade-to-blade
           this.damage(target, part, amount, amount * bondShare, clash, w.armorPierce ?? 0);
         }
@@ -1150,7 +1150,9 @@ export class Match {
           this.fxStyle = undefined;
         }
       }
-      if (landed || r.flung > 3) r.flung = 0;
+      // lead (v0.1.11): a soft landing (barely fell) also ends the watch, with no slam
+      const soft = r.flung > 0.5 && r.fall <= SLAM_MIN_SPEED && vy > -0.4;
+      if (landed || soft || r.flung > 3) r.flung = 0;
     }
   }
   /**

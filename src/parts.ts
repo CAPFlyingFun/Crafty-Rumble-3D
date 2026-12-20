@@ -53,7 +53,8 @@ export const TOOLS:Partial<Record<PartId,{rays:{from:[number,number,number];leng
  // whisk: the wire balloon, centre and edges
  whisk:{rays:[{from:[-.05,0,0],length:1.1},{from:[-.05,.22,0],length:.95},{from:[-.05,-.22,0],length:.95}]},
  // stapler: the jaw's front edge
- stapler:{rays:[{from:[-.05,0,0],length:.88},{from:[-.05,.24,0],length:.84},{from:[-.05,-.26,0],length:.84}]},
+ // lead v0.1.11: the jaw chomps DOWN and FORWARD, so it reaches past the rival's front wheels (was .88)
+ stapler:{rays:[{from:[-.05,0,0],length:1.25},{from:[-.05,.24,0],length:1.2},{from:[-.05,-.26,0],length:1.2}]},
  // tape roller: the roll's front and the cutter teeth
  tape:{rays:[{from:[-.05,0,0],length:.92},{from:[-.05,.25,0],length:.78},{from:[-.05,-.25,0],length:.78}]},
  // flipper: low rays along the paddle (it scoops under the rival)

@@ -281,7 +281,8 @@ export function think(
     keepAway = preferredRange(weaponIds);
   // ── end weapons ──
   // Tool on only when its rays can actually reach — saves energy when far away.
-  const toolOn = tool && gap < reachGap;
+  // lead (v0.1.11): also whenever the machines touch — wheels can meet before short weapons (stapler) are in reach
+  const toolOn = tool && (gap < reachGap || inContact);
   // Room (m) between our back and our own wall (the wall behind us, away from the enemy).
   const wallRoom = ARENA_HALF - reach(rover, -dir);
 

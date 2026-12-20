@@ -96,8 +96,10 @@ const kinds = (m: Match) => new Set(m.fx.map((e) => e.kind));
   const m = fight('flipper', (m) => (launched ||= m.fx.some((e) => e.kind === 'launch')));
   assert(launched, 'flipper launches the rival');
   assert(m.enemy.flung > 0, 'the flung rival is watched for its landing');
-  for (let i = 0; i < 60 * 3; i++) m.tick(STEP);
-  assert.equal(m.enemy.flung, 0, 'the rival lands again');
+  // (lead v0.1.11: the flipper now fires every ~2 s, so the rival may be flung AGAIN — check it landed in between)
+  let landed = false;
+  for (let i = 0; i < 60 * 3 && !landed; i++) { m.tick(STEP); landed = m.enemy.flung === 0; }
+  assert(landed, 'the rival lands again');
   m.dispose();
 }
 {
