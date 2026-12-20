@@ -34,7 +34,9 @@ import {SIZE_CLASSES,SIZE_BY_ID,validateClass,classPlayable,DEFAULT_CLASS,type S
 import {initGraphics,getGraphics,setGraphics,onFps,perfFrame,averageFps,type QualitySetting} from './perf';
 import './style.css';
 
-const VERSION='v0.1.16';
+// lead (v0.1.17): the version lives in src/version.ts (also shown on the loading splash)
+import {VERSION} from './version';
+import {loading} from './loading';
 const app=document.getElementById(import.meta.env.MODE==='inline'?'cr-inline-root-011':'app') as HTMLDivElement;
 const STORE='crafty-rumble-v0.1';
 
@@ -300,6 +302,7 @@ let sizePicker=false;
 let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.17',['Loading screen with the version, a progress bar and time left','Ready for background art (landscape + portrait)']],
  ['v0.1.16',['3 save slots: keep separate games and switch any time','Reset this slot (asks twice) in Settings → Saves']],
  ['v0.1.15',['Settings tabs: Game, Controls, Sound, Stats and About','Sound effects for every weapon, crash and K.O., plus music','Bigger or smaller battle buttons, left-handed layout, vibration','Your stats, and a Check for updates button']],
  ['v0.1.14',['Shop sorted by part type','Anthill Airways bugs walk and fly around the arena']],
@@ -460,6 +463,7 @@ const GUIDE:{page:Page;target:string;title:string;body:string}[]=[
  {page:'arena',target:'.pad.left,.ai-pill',title:'Fight!',body:'Hold ◀ ▶ to drive and TOOL to attack, or turn AUTO on and let the AI drive. Break the rival\'s core or weapons to win.'},
 ];
 function coach(){document.querySelector('.coach')?.remove();const i=save.guide??0,g=GUIDE[i];if(!g||g.page!==page||settings)return;
+ if(document.getElementById('splash')){loading.onDone(coach);return} // lead v0.1.17: tips wait for the loading splash
  if(page==='arena'&&(match?.result||match?.paused||intro))return; // lead: never over the pause card or results
  const target=document.querySelector(g.target);const el=document.createElement('div');el.className='coach';el.setAttribute('role','dialog');
  el.innerHTML=`<small>Tip ${i+1} of ${GUIDE.length}</small><b>${g.title}</b><p>${g.body}</p><div class="row-gap"><button class="btn dark small" data-guide="skip">Skip tips</button><button class="btn green small" data-guide="next">${i===GUIDE.length-1?'Got it!':'Next'}</button></div>`;
@@ -776,7 +780,9 @@ const dmgV=new Vector3(); // scratch vector reused for every damage number (ui)
 
 // ───────────── Game loop ─────────────
 let accum=0,last=performance.now(),lastHud=0;
-function loop(now:number){const dt=Math.min(.12,(now-last)/1000);last=now;perfFrame(now);
+/** lead (v0.1.17): the splash's "First frame" job, done once the game has drawn a frame. */
+let firstFrame:(()=>void)|null=null;
+function loop(now:number){const dt=Math.min(.12,(now-last)/1000);last=now;perfFrame(now);if(firstFrame&&view&&canvas.isConnected){const f=firstFrame;firstFrame=null;requestAnimationFrame(()=>f())}
  if(match&&page==='arena'&&intro){updateIntro(now,dt);accum=0}
  else if(match&&page==='arena'){accum+=dt;let steps=0;while(accum>=STEP&&steps<7){match.tick(STEP);accum-=STEP;steps++}
   if(match.result&&!koShown){koShown=true;ko()}
@@ -789,6 +795,10 @@ document.addEventListener('pointerdown',e=>{unlockAudio();const b=(e.target as H
 // FPS badge: the 5-second average, plus the preset letter while Auto is choosing (e.g. "57 FPS · M")
 onFps((avg,q)=>{fps=Math.round(avg);const el=$('fps');if(el)el.textContent=`${fps} FPS${getGraphics().quality==='auto'?' · '+q.level[0].toUpperCase():''}`});
 async function init(){
+ // ── lead (v0.1.17): loading jobs for the splash (PocketForge-style). Later: loading.track('… models', loadGLB(…)) ──
+ const fontsDone=loading.job('Fonts'),sceneDone=loading.job('3D scene & backyard'),physicsDone=loading.job('Physics'),frameDone=loading.job('First frame');
+ Promise.race([document.fonts?.ready??Promise.resolve(),new Promise(r=>setTimeout(r,3000))]).then(fontsDone,fontsDone);
+ firstFrame=frameDone;
  try{view=new View(canvas);
   editor=new WorkshopEditor(canvas,view.camera,view.workshop,{cells:blueprint,mode:()=>editMode,part:()=>selection,fixed:()=>save.build==='Fixed',
    allowed:(id,quantity)=>available(id)&&(sandbox||owned(id)>=quantity),commit:(cells,msg)=>{setCells(cells);render();toast(msg)},
@@ -803,9 +813,11 @@ async function init(){
   if(/[?&]debug\b/.test(location.search))(window as unknown as {__cr:unknown}).__cr={view,averageFps};
   // ── end ui ──
  }
- catch(e){webGLError='WebGL could not start on this device. Try Safari or Chrome with hardware acceleration.';console.error(e)}
+ catch(e){webGLError='WebGL could not start on this device. Try Safari or Chrome with hardware acceleration.';console.error(e);loading.finish()}
+ sceneDone();
  render();
  try{await R.init();readyPhysics=!!view;render()}catch(e){physicsFailed=true;render();toast('Physics could not load. Tap Reload to try again.');console.error(e)}
+ physicsDone();
  requestAnimationFrame(loop)}
 init();
 if(import.meta.env.PROD&&import.meta.env.MODE!=='inline'&&location.protocol.startsWith('http')){
