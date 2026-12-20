@@ -611,3 +611,9 @@ body.dragging-part{cursor:grabbing}
 .save-box .save-code{display:block;height:92px;font-size:12px}
 .save-btns{justify-content:flex-end}
 .settings-grid[hidden],.settings-actions[hidden]{display:none}
+/* ── lead (v0.1.14): Shop part-type tabs (Frame / Wheels / Power / Tools) ── */
+.shop-cats{position:absolute;left:var(--sl);right:var(--sr);top:calc(var(--st) + 56px);max-width:560px;gap:6px}
+.shop-cats button{height:40px;font-size:14px;border-radius:12px}
+.shop-cats button small{opacity:.7;font-size:11px;margin-left:2px}
+.shop-cats button.on{background:var(--accent);color:var(--accent-ink)}
+.shop .shop-grid{top:calc(var(--st) + 104px)}

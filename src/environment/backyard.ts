@@ -39,6 +39,12 @@ import {
   rng,
   wingTexture,
 } from "./textures";
+// lead (v0.1.14): Anthill Airways' procedural bugs (copied unchanged into src/vendor/aa)
+import { makeBug, type Bug, type BugKind } from "../vendor/aa/tycoon/bugs";
+import { animateCreature } from "../vendor/aa/actors/models";
+/** Nose-to-tail lengths (units) for our scale: a bottle-cap wheel is ~0.55, so bugs read as toy-sized. */
+const WALK_LEN: Partial<Record<BugKind, number>> = { ladybug: 0.3, pillbug: 0.34, beetle: 0.5 };
+const FLY_LEN: Partial<Record<BugKind, number>> = { butterfly: 0.3, bee: 0.26, dragonfly: 0.75 };
 import { DENSITY, getQuality, onQuality, swayMaterial, wind } from "./wind";
 
 /** What a built backdrop gives back to the View. */
@@ -436,56 +442,30 @@ function bushes(colors: number[], r: () => number) {
  * trundling along the lawn edge, and dust motes / pollen drifting with the wind in the sunlight.
  */
 function creatures(def: EnvironmentDef, r: () => number) {
-  const group = new T.Group(),
-    flies: { g: T.Group; l: T.Mesh; rr: T.Mesh; ph: number; sp: number; cx: number; y: number; z: number }[] = [],
-    wingGeo = sharedGeo("wing", () => new T.PlaneGeometry(0.5, 0.5).rotateX(-Math.PI / 2).translate(0.25, 0, 0));
-  for (let i = 0; i < def.creatures.butterflies; i++) {
-    const color = def.creatures.butterflyColors[i % def.creatures.butterflyColors.length],
-      tex = wingTexture(color),
-      m = sharedMat("wing" + color, () => new T.MeshStandardMaterial({ map: tex, color: tex ? 0xffffff : color, alphaTest: 0.4, side: T.DoubleSide, roughness: 0.7 })),
-      g = new T.Group(),
-      l = new T.Mesh(wingGeo, m),
-      rr = new T.Mesh(wingGeo, m);
-    rr.scale.x = -1;
-    const body = new T.Mesh(
-      sharedGeo("flyBody", () => new T.CapsuleGeometry(0.025, 0.22, 3, 6).rotateX(Math.PI / 2)),
-      sharedMat("flyBody", () => new T.MeshStandardMaterial({ color: 0x2a1c12 })),
-    );
-    g.add(l, rr, body);
-    group.add(g);
-    flies.push({ g, l, rr, ph: r() * 10, sp: 0.25 + r() * 0.2, cx: (r() - 0.5) * 12, y: 1.0 + r() * 0.9, z: -3 - r() * 2.5 });
-  }
-
-  // ladybug: a red spotted dome with a black head
-  const bugTex = canvasTexture("ladybug", 64, 32, (c2) => {
-    c2.fillStyle = "#d8261c";
-    c2.fillRect(0, 0, 64, 32);
-    c2.fillStyle = "#1a1210";
-    c2.fillRect(31, 0, 2, 32);
-    for (const [x, y, s] of [[12, 10, 4], [22, 20, 3.5], [44, 10, 4], [52, 22, 3], [8, 24, 3], [38, 24, 3.5]]) {
-      c2.beginPath();
-      c2.arc(x, y, s, 0, 7);
-      c2.fill();
-    }
+  // ── lead (v0.1.14): the bugs are Anthill Airways' procedural creatures (src/vendor/aa), walking with
+  // their own legs and flapping their own wings, instead of our simple dome + flat-wing stand-ins ──
+  const group = new T.Group();
+  /** Flyers: lazy figure-8s behind the arena, wings flapping. */
+  const flies: { m: Bug; ph: number; sp: number; cx: number; y: number; z: number; span: number }[] = [];
+  const flyKinds: BugKind[] = [];
+  for (let i = 0; i < def.creatures.butterflies; i++) flyKinds.push("butterfly");
+  if (def.creatures.butterflies > 1) flyKinds.push("bee", "dragonfly");
+  flyKinds.forEach((kind, i) => {
+    const m = makeBug(kind, { length: FLY_LEN[kind], seed: i * 3 + 1 });
+    m.flying = true;
+    group.add(m.root);
+    flies.push({ m, ph: r() * 10, sp: (kind === "dragonfly" ? 0.4 : 0.22) + r() * 0.15, cx: (r() - 0.5) * 12, y: 1.0 + r() * 1.1, z: -3 - r() * 2.5, span: kind === "bee" ? 2.5 : 5 });
   });
-  const bugs: { g: T.Group; x: number; dir: number; z: number; ph: number }[] = [];
-  for (let i = 0; i < def.creatures.ladybugs; i++) {
-    const g = new T.Group(),
-      shell = new T.Mesh(
-        sharedGeo("bugShell", () => new T.SphereGeometry(0.13, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.15, 0.9, 1)),
-        sharedMat("bugShell", () => new T.MeshStandardMaterial({ map: bugTex, color: bugTex ? 0xffffff : 0xd8261c, roughness: 0.3 })),
-      ),
-      head = new T.Mesh(
-        sharedGeo("bugHead", () => new T.SphereGeometry(0.06, 8, 6)),
-        sharedMat("flyBody", () => new T.MeshStandardMaterial({ color: 0x2a1c12 })),
-      );
-    head.position.set(0.15, 0.03, 0);
-    shell.castShadow = true;
-    g.add(shell, head);
-    group.add(g);
-    // (it walks along the FRONT lip of the dirt cut-away: on screen that's below the wheels, never over the fight)
-    bugs.push({ g, x: (r() - 0.5) * 20, dir: r() > 0.5 ? 1 : -1, z: 1.78 + r() * 0.12, ph: r() * 6 });
-  }
+  /** Walkers: along the FRONT lip of the dirt (below the wheels on screen, never over the fight). */
+  const walkers: { m: Bug; x: number; dir: number; z: number; ph: number; speed: number }[] = [];
+  const walkKinds: BugKind[] = [];
+  for (let i = 0; i < def.creatures.ladybugs; i++) walkKinds.push("ladybug");
+  if (def.creatures.ladybugs > 1) walkKinds.push("pillbug", "beetle");
+  walkKinds.forEach((kind, i) => {
+    const m = makeBug(kind, { length: WALK_LEN[kind], seed: i * 5 + 2 });
+    group.add(m.root);
+    walkers.push({ m, x: (r() - 0.5) * 20, dir: r() > 0.5 ? 1 : -1, z: 1.78 + r() * 0.12, ph: r() * 6, speed: kind === "beetle" ? 0.16 : kind === "pillbug" ? 0.12 : 0.22 });
+  });
 
   // dust motes / pollen: soft glowing dots that drift with the wind
   const motes = def.creatures.motes,
@@ -517,36 +497,37 @@ function creatures(def: EnvironmentDef, r: () => number) {
   let q = getQuality();
   onQuality((nq) => {
     q = nq;
-    for (const f of flies) f.g.visible = nq !== "low";
+    for (const f of flies) f.m.root.visible = nq !== "low";
     dots.visible = nq !== "low";
     mg.setDrawRange(0, nq === "med" ? Math.floor(motes / 2) : motes);
   });
 
   return {
     group,
+    /** lead (v0.1.14): the bug models themselves (the Home diorama poses its own two). */
+    flyers: flies.map((f) => f.m),
+    walkers: walkers.map((w) => w.m),
     update(t: number, dt: number, focusX: number, groundAt?: (x: number) => number) {
-      // butterflies: a lazy figure-8 around a home spot that slowly follows the camera
+      // flyers: a lazy figure-8 around a home spot that slowly follows the camera
       for (const f of flies) {
-        if (!f.g.visible) continue;
+        if (!f.m.root.visible) continue;
         f.cx += (focusX - f.cx) * dt * 0.05;
-        const a = t * f.sp + f.ph;
-        f.g.position.set(f.cx + Math.sin(a) * 5, f.y + Math.sin(a * 2.3) * 0.5 + Math.sin(t * 7 + f.ph) * 0.05, f.z + Math.sin(a * 2) * 0.9);
-        // the body points along its local z; turn it to face the way it's flying (sideways ± x)
-        f.g.rotation.y = Math.cos(a) > 0 ? Math.PI / 2 - 0.3 : -Math.PI / 2 + 0.3;
-        // wings hinge along the body: flap = turn round the body's axis
-        const flap = Math.sin(t * 16 + f.ph) * 0.9 + 0.3;
-        f.l.rotation.z = flap;
-        f.rr.rotation.z = -flap;
+        const a = t * f.sp + f.ph,
+          vx = Math.cos(a) * f.span,
+          vz = Math.cos(a * 2) * 1.8;
+        f.m.root.position.set(f.cx + Math.sin(a) * f.span, f.y + Math.sin(a * 2.3) * 0.5, f.z + Math.sin(a * 2) * 0.9);
+        f.m.root.rotation.y = Math.atan2(vx, vz); // face the way it's flying (models face +z)
+        animateCreature(f.m, dt, 0);
       }
-      // ladybugs: trundle along, turn around now and then, wobble a little
-      for (const b of bugs) {
-        b.x += b.dir * dt * 0.22;
+      // walkers: trundle along the lip, turn around now and then; legs walk with their own gait
+      for (const b of walkers) {
+        b.x += b.dir * dt * b.speed;
         if (Math.abs(b.x - focusX) > 14) b.dir = Math.sign(focusX - b.x);
         else if (Math.sin(t * 0.13 + b.ph) > 0.995) b.dir *= -1;
-        // lead (v0.1.12): walk ON the ground — on the hills arena it used to stay at 0 and vanish inside hills
-        b.g.position.set(b.x, (groundAt?.(b.x) ?? 0) + 0.01, b.z + Math.sin(t * 0.7 + b.ph) * 0.04);
-        b.g.rotation.y = b.dir > 0 ? 0 : Math.PI;
-        b.g.rotation.z = Math.sin(t * 14 + b.ph) * 0.04;
+        // (v0.1.12) walk ON the ground — on the hills arena the lip follows the hills
+        b.m.root.position.set(b.x, groundAt?.(b.x) ?? 0, b.z + Math.sin(t * 0.7 + b.ph) * 0.04);
+        b.m.root.rotation.y = b.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+        animateCreature(b.m, dt, b.speed);
       }
       // motes: drift with the wind, bob gently, wrap around the camera's view
       if (dots.visible) {
@@ -693,21 +674,20 @@ export function buildHomeDiorama(def: EnvironmentDef): Backdrop {
   return {
     group,
     update(t, dt) {
-      const [fly, bug] = life.group.children as T.Group[];
+      // lead (v0.1.14): Anthill Airways bugs — a butterfly circling, a ladybug walking round the rim
+      const fly = life.flyers[0],
+        bug = life.walkers[0];
       if (fly) {
-        fly.scale.setScalar(0.6); // a smaller butterfly on the little diorama
         const a = t * 0.35;
-        fly.position.set(Math.cos(a) * 2.4, 1.6 + Math.sin(a * 2.1) * 0.3 + Math.sin(t * 7) * 0.04, Math.sin(a) * 2.4);
-        fly.rotation.y = -a + Math.PI; // body (local z) along the circle
-        const flap = Math.sin(t * 15) * 0.9 + 0.3,
-          [l, rr] = fly.children;
-        l.rotation.z = flap;
-        rr.rotation.z = -flap;
+        fly.root.position.set(Math.cos(a) * 2.4, 1.6 + Math.sin(a * 2.1) * 0.3, Math.sin(a) * 2.4);
+        fly.root.rotation.y = -a; // models face +z: point it along the circle
+        animateCreature(fly, dt, 0);
       }
       if (bug) {
         const a = -t * 0.08;
-        bug.position.set(Math.cos(a) * 1.95, 0.01, Math.sin(a) * 1.95);
-        bug.rotation.y = -a + Math.PI;
+        bug.root.position.set(Math.cos(a) * 1.95, 0, Math.sin(a) * 1.95);
+        bug.root.rotation.y = Math.PI - a;
+        animateCreature(bug, dt, 0.15);
       }
       void dt;
     },
