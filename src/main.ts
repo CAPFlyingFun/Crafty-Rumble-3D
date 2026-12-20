@@ -370,6 +370,8 @@ function coach(){document.querySelector('.coach')?.remove();const i=save.guide??
   if(r.width<W*.4&&r.right+cw+16<W&&g.target==='.partgrid')x=r.right+12,y=Math.max(8,r.top);   // tall list: beside it
   else y=r.top-ch-12>=8?r.top-ch-12:Math.min(H-ch-8,r.bottom+12);
   target!.classList.add('coach-target')}
+ // battle: sit under the match clock instead, so the tip never covers your machine at the start line
+ if(page==='arena'){const tm=$('time')?.getBoundingClientRect();x=W/2-cw/2;y=(tm?.bottom??60)+44}
  el.style.left=x+'px';el.style.top=y+'px'}
 function guideStep(next:number){save.guide=next;persist();document.querySelector('.coach-target')?.classList.remove('coach-target');coach()}
 document.addEventListener('click',e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-guide]');if(!b)return;
