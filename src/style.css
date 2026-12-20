@@ -606,3 +606,8 @@ body.dragging-part{cursor:grabbing}
 .size-row em{font-style:normal;font-weight:800;font-size:12px;color:var(--accent,#ffc48a);white-space:nowrap}
 .size-row.on{border-color:#7ee07a;box-shadow:0 0 0 1px #7ee07a inset}.size-row.on em{color:#7ee07a}
 .size-row.locked{opacity:.55}
+/* lead (v0.1.12): save-code panel with its own buttons */
+.save-box{display:flex;flex-direction:column;gap:6px}.save-box h3{margin:0}
+.save-box .save-code{display:block;height:92px;font-size:12px}
+.save-btns{justify-content:flex-end}
+.settings-grid[hidden],.settings-actions[hidden]{display:none}

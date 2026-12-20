@@ -177,7 +177,7 @@ export const PARTS: Part[] = [
   }),
   p('fork', 'Fork prongs', 'Tool', 34, 0.34, 38, 1, 0xc9d1d4,
     'Four prongs, each lands its own hit. Shreds wide, flat bodies; poor against a narrow tip.', {
-    atk: 1.6, hitsPerSec: 3, energyPerHit: 0.18,
+    atk: 2, hitsPerSec: 3, energyPerHit: 0.18, // lead v0.1.12: was 1.6 (prongs now meet weapons for real)
   }),
   p('whisk', 'Egg-beater whisk', 'Tool', 36, 0.42, 58, 2, 0xd8dde0,
     'Whirls fast with tiny hits. Double damage on light parts, half on armor.', {

@@ -359,7 +359,7 @@ function shop(){const upgrade=shopTab==='upgrades';return `<div class="screen sh
 // Every option is a <select> (big native picker on iPhone, easy to tap).
 function settingsModal(){const g=getGraphics(),onOff=(k:string,on:boolean)=>`<select data-setting="${k}"><option value="on" ${on?'selected':''}>On</option><option value="off" ${on?'':'selected'}>Off</option></select>`;
  return `<div class="modal-bg"><section class="modal card" role="dialog" aria-label="Settings"><div class="row-gap spread modal-head"><h2 class="lil">Settings</h2><button class="icon-btn" data-act="settings" aria-label="Close">✕</button></div>
- <div class="settings-grid">
+ ${saveMode?savePanel():''}<div class="settings-grid" ${saveMode?'hidden':''}>
  <div class="settings-col"><h3>Game</h3>
  <label class="setting">Battle driving<select data-setting="drive"><option value="manual" ${driving()==='manual'?'selected':''}>Manual</option><option value="auto" ${driving()==='auto'?'selected':''}>Auto (AI drives)</option></select></label>
  <label class="setting">Sandbox<small>all parts, no rewards</small>${onOff('sandbox',sandbox)}</label>
@@ -370,8 +370,7 @@ function settingsModal(){const g=getGraphics(),onOff=(k:string,on:boolean)=>`<se
  <label class="setting">Glass effects<small>blur behind panels</small>${onOff('glass',g.glass)}</label>
  <label class="setting">FPS counter<small>5-second average</small>${onOff('fps',g.fps)}</label></div>
  </div>
- <div class="settings-actions"><button class="btn dark small" data-act="howto">How to play</button><button class="btn dark small" data-act="exportSave">Export save code</button><button class="btn dark small" data-act="importSave">Import save code</button></div>
- <textarea id="saveCode" class="save-code" readonly hidden aria-label="Your save code"></textarea>
+ <div class="settings-actions" ${saveMode?'hidden':''}><button class="btn dark small" data-act="howto">How to play</button><button class="btn dark small" data-act="exportSave">Export save code</button><button class="btn dark small" data-act="importSave">Import save code</button></div>
  <div class="modal-foot"><p class="small">${VERSION} · progress is saved on this device · no real-money purchases</p><button class="btn green lil" data-act="settings">Done</button></div></section></div>`}
 
 // ───────────── First-time guide (ui v0.1.11) ─────────────
@@ -408,10 +407,24 @@ document.addEventListener('click',e=>{const b=(e.target as HTMLElement).closest<
 // (new phone, cleared browser data). It's base64 of the save JSON (UTF-8 safe).
 const encodeSave=()=>btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(save))));
 function decodeSave(code:string):FullSave|null{try{const bin=atob(code.replace(/\s+/g,''));return upgradeSave(JSON.parse(new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0)))))}catch{return null}}
-async function exportSave(){const code=encodeSave();let copied=false;try{await navigator.clipboard.writeText(code);copied=true}catch{}
- const box=$<HTMLTextAreaElement>('saveCode');if(box){box.value=code;box.hidden=false;box.focus();box.select()}
- toast(copied?'Save code copied. Keep it somewhere safe!':'Copy the save code from the box')}
-function importSave(){const code=prompt('Paste your save code:');if(!code)return;const s=decodeSave(code);if(!s)return toast('That save code doesn\'t look right');
+/** lead (v0.1.12): the save-code panel (Export = Copy; Import = Paste + Load), shown in place of the settings. */
+let saveMode:null|'export'|'import'=null;
+function savePanel(){const ex=saveMode==='export';
+ return `<div class="save-box"><h3>${ex?'Your save code':'Load a save code'}</h3><p class="small">${ex?'Copy it and keep it somewhere safe (Notes, a message to yourself).':'Paste a save code, then load it. It replaces the progress on this device.'}</p>
+  <textarea id="saveCode" class="save-code" aria-label="Save code" ${ex?'readonly':''} placeholder="Paste a save code here">${ex?encodeSave():''}</textarea>
+  <div class="row-gap save-btns"><button class="btn dark small" data-act="saveBack">Back</button>${ex?'<button class="btn green small" data-act="copySave">Copy code</button>':'<button class="btn dark small" data-act="pasteSave">Paste</button><button class="btn green small" data-act="loadSave">Load this save</button>'}</div></div>`}
+async function copyText(text:string){try{await navigator.clipboard.writeText(text);return true}catch{}
+ // older Safari: select a hidden box and use the copy command
+ const t=document.createElement('textarea');t.value=text;t.setAttribute('readonly','');t.style.cssText='position:fixed;left:-9999px';document.body.append(t);t.select();t.setSelectionRange(0,text.length);
+ let ok=false;try{ok=document.execCommand('copy')}catch{}t.remove();return ok}
+function exportSave(){saveMode='export';render()}
+async function copySave(){toast(await copyText(encodeSave())?'Save code copied. Keep it somewhere safe!':'Could not copy: press and hold the box to copy')}
+function importSave(){saveMode='import';render();setTimeout(()=>$<HTMLTextAreaElement>('saveCode')?.focus(),50)}
+async function pasteSave(){const box=$<HTMLTextAreaElement>('saveCode');if(!box)return;
+ try{box.value=(await navigator.clipboard.readText()).trim();toast(box.value?'Pasted. Tap “Load this save”.':'Your clipboard is empty')}
+ catch{box.focus();toast('Press and hold the box, then tap Paste')}}
+function loadSave(){const code=$<HTMLTextAreaElement>('saveCode')?.value.trim();if(!code)return toast('Paste a save code first');
+ const s=decodeSave(code.replace(/^["“”']+|["“”']+$/g,''));if(!s)return toast('That save code doesn\'t look right');
  if(!confirm(`Load this save? (${fmt(s.trophies)} trophies, ${fmt(s.credits)} coins) It replaces the progress on this device.`))return;
  try{localStorage.setItem(STORE,JSON.stringify(s))}catch{return toast('Could not save on this device')}location.reload()}
 
@@ -508,10 +521,12 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
  if(d.mode){save.mode.landscape=d.mode as 'auto'|'manual';if(match){match.auto=driving()==='auto';match.input={drive:0,tool:false,boost:false}}held.clear();persist();render();return}
  switch(d.act){
   case'sizeClass':sizePicker=!sizePicker;render();break; // lead v0.1.12
-  case'settings':settings=!settings;if(match){match.paused=settings;match.input={drive:0,tool:false,boost:false}}render();break;
+  case'settings':settings=!settings;saveMode=null;if(match){match.paused=settings;match.input={drive:0,tool:false,boost:false}}render();break;
   case'howto':settings=false;if(match)match.paused=false;save.guide=0;persist();if(page==='arena')leave('home');page='home';render();break;
   case'exportSave':exportSave();break;
   case'importSave':importSave();break;
+  case'saveBack':saveMode=null;render();break;
+  case'copySave':copySave();break;case'pasteSave':pasteSave();break;case'loadSave':loadSave();break; // lead v0.1.12
   case'reload':location.reload();break;
   case'closeUp':upCard=null;render();break;
   case'soon':toast((d.soon||'This')+' coming soon');break;
