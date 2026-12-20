@@ -151,3 +151,4 @@
 .new-part .swatch{grid-row:span 2;width:14px;height:26px;border-radius:5px;background:var(--part-color)}
 .new-part b{font-size:12px}.new-part small{font-size:10px;color:var(--muted);font-weight:700}
 @media (prefers-reduced-motion: reduce){.pop-row,.loot{animation:none!important}}
+.plate .power-tag{font-size:11px;opacity:.9}.plate .power-tag .fist{width:11px;height:11px}

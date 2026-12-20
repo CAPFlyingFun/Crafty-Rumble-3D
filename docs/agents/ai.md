@@ -69,3 +69,11 @@ turtle 7/1/8 · saver 6/4/6 · berserker 8/2/6 (W/D/L), all averages 49–62 s, 
 
 ## Screenshots (`/home/claude/shots/ai/`)
 844x390 and 932x430: `-home`, `-missions`, `-daily`, `-road`, `-chest-gold`, `-chest-wood`, `-loot`, `-battle`, `-results`.
+
+## Merge notes
+- `node_modules` symlink removed from the index (`git rm --cached`); earlier commits on this branch contained it, so
+  squash or check on merge.
+- work-branch's new weapons (pencil, fork, tape, whisk, stapler, flipper, bander, magnifier) aren't in this branch.
+  The roster is data: add rivals using them (the tests check unlock tier, block/weapon caps and POWER automatically).
+  Keep the `── weapons ──` maxReach/preferredRange blocks in ai.ts; my style knobs don't touch those lines.
+- Playwright screenshot script used: `/home/claude/probe-ai/shots.mjs` (copy into `scripts/` to run; not committed).

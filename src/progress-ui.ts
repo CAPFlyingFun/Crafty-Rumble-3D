@@ -113,7 +113,10 @@ export function lootRows(l: ChestLoot, x: Pick<UICtx, 'icon' | 'commanders'>) {
   // Cards pop in one at a time (Craft Clash style): parts, shards, gems, and the coins card last.
   const gems = l.gems ? [`<div class="loot gem-loot">${x.icon.gem}<b>+${l.gems}</b><small>gems</small></div>`] : [];
   const coins = `<div class="loot coin-loot">${x.icon.coin}<b>+${l.coins}</b><small>coins${l.dupeCoins ? ` (${l.dupeCoins} from spare parts)` : ''}</small></div>`;
-  return [...parts, ...shards, ...gems, coins].map((h, i) => h.replace('class="loot ', `style="--i:${i}" class="loot `)).join('');
+  // (each card gets its place in line as --i; cards that already have a style get it added to theirs)
+  return [...parts, ...shards, ...gems, coins]
+    .map((h, i) => (h.includes('style="') ? h.replace('style="', `style="--i:${i};`) : h.replace('class="loot ', `style="--i:${i}" class="loot `)))
+    .join('');
 }
 function lootSheet(x: UICtx) {
   const l = x.save.pendingChest;
