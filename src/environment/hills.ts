@@ -37,6 +37,7 @@ import { currentEnvironment } from "./defs";
 import { bladeGeometry } from "./plants";
 import { canvasTexture, rng, tileNoise } from "./textures";
 import { DENSITY, onQuality } from "./wind";
+import { SmoothHillsTerrain } from "./smoothHills";
 
 /** Voxel (block) size in units. */
 export const V = 0.2;
@@ -483,5 +484,9 @@ function voxelTexture() {
  * "Experimental: Hills & digging arena" in Settings (then the voxel hills arena).
  */
 export function createTerrain(world: R.World): Terrain {
-  return hillsEnabled() ? new HillsTerrain(world) : new Terrain(world);
+  if (!hillsEnabled()) return new Terrain(world);
+  // lead (v0.1.13): the hills are SMOOTH now (TCS density terrain, ./smoothHills.ts).
+  // The old block arena is kept for comparison: open the game with ?hills=blocks.
+  const blocks = typeof location !== "undefined" && /[?&]hills=blocks\b/.test(location.search);
+  return blocks ? new HillsTerrain(world) : new SmoothHillsTerrain(world);
 }

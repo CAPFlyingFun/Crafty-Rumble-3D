@@ -5,6 +5,7 @@ import * as R from '@dimforge/rapier3d-compat';
 import {Match,STEP} from '../src/simulation';
 import {STARTER} from '../src/catalog';
 import {Terrain,HALF,ARENA_HALF} from '../src/terrain';
+import {SmoothHillsTerrain} from '../src/environment/smoothHills';
 import {HillsTerrain,HILL_MAPS,hillShape,setHillsEnabled,hillsEnabled,NCOLS,CHUNK} from '../src/environment/hills';
 import {ENVIRONMENTS,BACKYARD,currentEnvironment,setEnvironment} from '../src/environment/defs';
 import {setWind,wind,setQuality,getQuality,onQuality,qualityFromDetail} from '../src/environment/wind';
@@ -58,9 +59,18 @@ for(let k=0;k<HILL_MAPS.length;k++){
  h.tick(1/60);h.updateGeometry(0);h.dispose()}
 // a whole match on hills: machines spawn on the pads, never fall through, and the match ends
 setHillsEnabled(true);
-for(const tier of [1,3]){const m=new Match(STARTER,{},tier);assert(m.terrain instanceof HillsTerrain);let minY=9;
+// (lead v0.1.13: the hills setting now gives the SMOOTH TCS-style ground)
+for(const tier of [1,3]){const m=new Match(STARTER,{},tier);assert(m.terrain instanceof SmoothHillsTerrain,'hills setting = smooth ground');let minY=9;
  for(let i=0;i<60*121&&!m.result;i++){m.tick(STEP);if(i%30===0)for(const r of [m.player,m.enemy]){const p=r.body.translation();assert(Number.isFinite(p.x+p.y),'no NaN');minY=Math.min(minY,p.y-m.terrain.at(p.x))}}
- console.log('hills match',{map:HILL_MAPS[(m.terrain as HillsTerrain).map].name,tier,result:m.result,reason:m.reason,time:+m.elapsed.toFixed(1),dug:m.terrain.dirtHits,lowestAboveGround:+minY.toFixed(2)});
+ console.log('hills match',{map:HILL_MAPS[(m.terrain as SmoothHillsTerrain).map].name,tier,result:m.result,reason:m.reason,time:+m.elapsed.toFixed(1),dug:m.terrain.dirtHits,lowestAboveGround:+minY.toFixed(2)});
  assert(m.result,'hills match finishes');assert(minY>-0.3,'machines stay on top of the ground');m.dispose()}
 setHillsEnabled(false);
+// smooth ground: the drawn surface IS the physics surface, digging stays local and shallow
+{const w=new R.World({x:0,y:-9.81,z:0}),h=new SmoothHillsTerrain(w,0);
+ for(const x of [-8,-2,0,3,9])assert(Math.abs(h.at(x)-hillShape(x,0))<0.01,'smooth ground follows the map');
+ const before=h.chunks.map(c=>c.handle),top0=h.at(-2);for(let i=0;i<300;i++)h.carve(-2);
+ assert(h.at(-2)>=top0-0.8-1e-6,'holes stay shallow enough to drive out of');assert(h.at(-2)<top0-0.3,'digging makes a hole');
+ const changed=h.chunks.filter((c,i)=>c.handle!==before[i]).length;assert(changed<=3,'only the dug chunks rebuilt');
+ for(let x=-4;x<0;x+=0.12)assert(Math.abs(h.at(x+0.12)-h.at(x))<=Math.tan(27*Math.PI/180)*0.12+1e-4,'crater slopes stay gentle');
+ h.tick(1/60);h.updateGeometry(0);h.dispose()}
 console.log('PASS: flat arena physics unchanged, environment defs, wind/quality hooks, hills arena (symmetric, local chunk rebuilds, full match)');
