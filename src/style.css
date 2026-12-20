@@ -135,7 +135,7 @@ svg{display:block}
 .cmd em{display:block;font-style:normal;font-size:11px;color:var(--gold);font-weight:800}
 .build{position:absolute;left:calc(var(--sl) + var(--side-w) + 10px);right:var(--sr);top:calc(var(--st) + 56px);bottom:var(--sb);background:#2B3A63;border-radius:16px;box-shadow:0 4px 0 var(--ink);overflow:hidden}
 .build.drop-target{box-shadow:0 4px 0 var(--ink),inset 0 0 0 3px #FFC83Dcc}
-.view-tools{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px;z-index:1}
+.view-tools{position:absolute;right:8px;top:94px;display:flex;flex-direction:column;gap:6px;z-index:1}
 .build-bar{position:absolute;left:8px;right:8px;bottom:8px;display:flex;gap:8px;align-items:center;z-index:1}
 .build-bar .hint{flex:1;min-width:0;font-size:12px;font-weight:800;color:#DDE5F6;text-align:center;text-shadow:0 1px 2px #000}
 .build-bar .btn.lil{height:44px;font-size:18px}
@@ -291,3 +291,17 @@ body.dragging-part{cursor:grabbing}
 .build-bar .hint{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);flex:none;width:max-content;max-width:92%;
  padding:4px 12px;border-radius:999px;background:rgba(15,24,48,.78);pointer-events:none}
 .build-bar .btn.lil{margin-left:auto}
+
+/* Blender-style axis gizmo */
+.gizmo{position:absolute;right:6px;top:6px;width:76px;height:76px;z-index:2}
+.gizmo .gz-bg{fill:rgba(15,24,48,.35)}
+.gizmo .gz-ball{cursor:pointer}
+.gizmo .gz-ball text{font:900 10px Nunito,system-ui,sans-serif;fill:#0f1830;text-anchor:middle;pointer-events:none}
+/* smaller ghost panel */
+.ghost-panel{width:118px;padding:6px;gap:4px;border-radius:12px}
+.nudge-row{grid-template-columns:32px 1fr 32px;gap:4px}
+.nudge-row button{height:28px;border-radius:8px;font-size:12px}
+.nudge-row b{font-size:14px}
+.ghost-msg{font-size:10.5px}
+.ghost-actions{grid-template-columns:32px 1fr;gap:4px}
+.ghost-actions .btn{min-height:30px;font-size:13px;padding:0 6px}

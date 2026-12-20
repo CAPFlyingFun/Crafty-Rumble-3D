@@ -225,6 +225,7 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
   <div class="scene" id="canvasMount"></div>
   <div class="view-tools"><button class="icon-btn" data-act="rotate" aria-label="Rotate view">${ICON.rotate}</button><button class="icon-btn" data-act="homeView" aria-label="Reset camera">${ICON.house}</button></div>
   <div class="fps" id="fps">${fps||'--'} FPS</div>
+  <div class="gizmo" id="gizmo" aria-label="View axes: tap X, Y or Z to look along it"></div>
   <div class="ghost-panel ${editor?.pending?'on':''}" id="ghostPanel">${ghostPanel()}</div>
   <div class="build-bar">
    <button class="btn dark small" data-act="resetBlueprint">Reset</button>${save.build==='Free'?'<button class="btn dark small" data-act="clear">Core only</button>':''}
@@ -420,6 +421,26 @@ function ko(){const scr=document.querySelector('.arena');if(!scr||!match)return;
  el.className=`ko-banner lil ${r==='VICTORY'?'win':r==='DEFEAT'?'lose':'draw'}`;
  el.innerHTML=`<b>${r==='VICTORY'?'K.O.!':r==='DEFEAT'?'OUCH!':'STALEMATE!'}</b><small>${text(match.reason)}</small>`;scr.appendChild(el)}
 
+// ───────────── Blender-style axis gizmo (Workshop) ─────────────
+// Top-right of the build area: X (red), Y (green), Z (blue) show which way the 3D view faces.
+// Filled balls = the + ends (with letters), hollow = the − ends. Tap one to look straight along that axis.
+let viewGoal:{yaw:number,pitch:number}|null=null;
+const GIZMO_VIEWS:Record<string,{yaw?:number,pitch:number}>={'x':{yaw:0,pitch:.02},'-x':{yaw:Math.PI,pitch:.02},'z':{yaw:Math.PI/2,pitch:.02},'-z':{yaw:-Math.PI/2,pitch:.02},'y':{pitch:1.35},'-y':{pitch:-.3}};
+let gizmoKey='';
+function drawGizmo(){const el=$('gizmo');if(!el||!view)return;const key=view.yaw.toFixed(3)+view.pitch.toFixed(3)+el.childElementCount;if(key===gizmoKey&&el.childElementCount)return;gizmoKey=key;const cam=view.camera,q=cam.quaternion.clone().invert(),R=30,c=38;
+ const axes=[['x',0xe5493f,new Vector3(1,0,0)],['y',0x6bbf3a,new Vector3(0,1,0)],['z',0x3d7fe0,new Vector3(0,0,1)]] as const;
+ const items:{k:string,x:number,y:number,d:number,col:string,pos:boolean}[]=[];
+ for(const [k,col,v] of axes)for(const sgn of [1,-1]){const s=v.clone().multiplyScalar(sgn).applyQuaternion(q);items.push({k:(sgn<0?'-':'')+k,x:c+s.x*R,y:c-s.y*R,d:s.z,col:'#'+col.toString(16).padStart(6,'0'),pos:sgn>0})}
+ items.sort((a,b)=>a.d-b.d); // far ends first, so near ones draw on top
+ el.innerHTML=`<svg viewBox="0 0 76 76" width="76" height="76"><circle cx="38" cy="38" r="36" class="gz-bg"/>${items.filter(i=>i.pos).map(i=>`<line x1="${c}" y1="${c}" x2="${i.x.toFixed(1)}" y2="${i.y.toFixed(1)}" stroke="${i.col}" stroke-width="2.5"/>`).join('')}
+ ${items.map(i=>i.pos?`<g class="gz-ball" data-axis="${i.k}"><circle cx="${i.x.toFixed(1)}" cy="${i.y.toFixed(1)}" r="8.5" fill="${i.col}"/><text x="${i.x.toFixed(1)}" y="${(i.y+3.6).toFixed(1)}">${i.k.toUpperCase()}</text></g>`
+  :`<g class="gz-ball" data-axis="${i.k}"><circle cx="${i.x.toFixed(1)}" cy="${i.y.toFixed(1)}" r="6.5" fill="rgba(15,24,48,.6)" stroke="${i.col}" stroke-width="2"/></g>`).join('')}</svg>`}
+app.addEventListener('pointerup',e=>{const g=(e.target as Element).closest?.('.gz-ball') as SVGGElement|null;if(!g||!view)return;const v=GIZMO_VIEWS[g.dataset.axis||''];if(!v)return;
+ // turn the short way round to the new yaw
+ let yaw=v.yaw??view.yaw;while(yaw-view.yaw>Math.PI)yaw-=Math.PI*2;while(view.yaw-yaw>Math.PI)yaw+=Math.PI*2;viewGoal={yaw,pitch:v.pitch}});
+function easeView(dt:number){if(!viewGoal||!view)return;const k=1-Math.exp(-dt*12);view.yaw+=(viewGoal.yaw-view.yaw)*k;view.pitch+=(viewGoal.pitch-view.pitch)*k;
+ if(Math.abs(viewGoal.yaw-view.yaw)<.002&&Math.abs(viewGoal.pitch-view.pitch)<.002){view.yaw=viewGoal.yaw;view.pitch=viewGoal.pitch;viewGoal=null}}
+
 // ───────────── Floating damage numbers ─────────────
 // Hits from Match.hits are summed per machine for a quarter second, then pop up as one number over
 // where they landed: red over you, gold over the rival, small grey "clink" when weapons clash.
@@ -441,13 +462,13 @@ function loop(now:number){const dt=Math.min(.12,(now-last)/1000);last=now;
   if(match.result&&!koShown){koShown=true;ko()}
   if(match.result&&!rewarded&&match.finish>=FINISH_SHOW){payout();render()}
   damageNumbers();if(now-lastHud>120){hud();lastHud=now}}
- if(view&&canvas.isConnected)view.render(now);requestAnimationFrame(loop)}
+ if(page==='garage'){easeView(dt);if(view&&canvas.isConnected)view.render(now);drawGizmo()}else if(view&&canvas.isConnected)view.render(now);requestAnimationFrame(loop)}
 async function init(){
  try{view=new View(canvas);
   editor=new WorkshopEditor(canvas,view.camera,view.workshop,{cells:blueprint,mode:()=>editMode,part:()=>selection,fixed:()=>save.build==='Fixed',
    allowed:(id,quantity)=>available(id)&&(sandbox||owned(id)>=quantity),commit:(cells,msg)=>{setCells(cells);render();toast(msg)},
    hint:msg=>{const el=$('editorHint');if(el)el.textContent=msg},
-   orbit:(dx,dy)=>{if(view){view.yaw+=dx*.012;view.pitch=Math.max(-.3,Math.min(1.35,view.pitch+dy*.009))}},
+   orbit:(dx,dy)=>{viewGoal=null;if(view){view.yaw+=dx*.012;view.pitch=Math.max(-.3,Math.min(1.35,view.pitch+dy*.009))}},
    pendingChanged:()=>syncGhostPanel(),
    zoom:factor=>{if(view)view.zoom=Math.max(.45,Math.min(2.3,view.zoom*factor))},active:()=>page==='garage'&&!settings});
   view.onFPS=n=>{fps=n;const el=$('fps');if(el)el.textContent=n+' FPS'};view.setBlueprint(blueprint())}
