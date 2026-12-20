@@ -14,6 +14,8 @@ import {
   BASE_ENERGY,
   adjacent,
   partStats,
+  isMotor, // ── parts ──
+  isBattery, // ── parts ──
 } from "./catalog";
 import { createPart, TOOLS, WHEELS } from "./parts";
 import { Terrain, seed } from "./terrain";
@@ -189,7 +191,14 @@ export class Rover {
   ) {
     this.facing = face;
     this.levels = levels;
-    const spawnY = 1.05;
+    // ── parts: big wheels / low wheels must not spawn inside the floor. Lift the machine so its
+    // lowest wheel rim starts at least 0.1 above the ground (the normal 1.05 is plenty for most builds).
+    const lowest = Math.min(
+      0,
+      ...cells.map((c) => (c.y - (WHEELS[c.id]?.radius ?? (c.id === "tread_l" ? 0.8 : 0.62))) * CELL),
+    );
+    const spawnY = Math.max(1.05, -lowest + 0.1);
+    // ── end parts ──
     this.body = world.createRigidBody(
       R.RigidBodyDesc.dynamic()
         .setTranslation(x, spawnY, 0)
@@ -240,7 +249,7 @@ export class Rover {
           partCollider(cell.id, face, { x: 0, y: 0, z: 0 })
             .setDensity(p.mass * WHEEL_DENSITY)
             .setFriction(grip) // wheel friction = the wheel's Grip stat
-            .setRestitution(0.05),
+            .setRestitution(p.bounce ?? 0.05), // ── parts: bouncy parts
           wb,
         );
         // Hinge: point `at` on the chassis is glued to the wheel's centre; the wheel may only spin around z.
@@ -280,7 +289,7 @@ export class Rover {
                 ? stat(cell.id, "grip", DEFAULT_GRIP[cell.id] ?? 1.4)
                 : 0.48,
             )
-            .setRestitution(0.08),
+            .setRestitution(p.bounce ?? 0.08), // ── parts: springs bounce rammers back
           this.body,
         );
         const outline = partOutline(cell.id, face, at);
@@ -356,17 +365,20 @@ export class Rover {
     this.body.resetForces(true);
     this.body.resetTorques(true);
     const p = this.active,
-      hasBattery = p.some((a) => a.cell.id === "battery"),
-      motors = p.filter((a) => a.cell.id === "motor"),
+      // ── parts: any energy store counts as a battery, any part with Power as a motor ──
+      hasBattery = p.some((a) => isBattery(a.cell.id)),
+      charged = hasBattery && this.energy > 0,
+      // a motor runs while there is energy; a wind-up (selfPowered) motor runs on its own spring
+      motors = p.filter(
+        (a) => isMotor(a.cell.id) && (charged || BY_ID[a.cell.id].selfPowered),
+      ),
+      // ── end parts ──
       wheels = p.filter((a) => a.wheelBody),
       tracks = p.filter((a) => wheel(a.cell.id) && !a.wheelBody);
     this.toolActive = hasBattery && input.tool && this.energy > 0;
     // No motor, no battery, no energy or no wheels/tracks → no drive at all.
     const canDrive =
-      motors.length > 0 &&
-      hasBattery &&
-      this.energy > 0 &&
-      wheels.length + tracks.length > 0;
+      motors.length > 0 && wheels.length + tracks.length > 0; // ── parts: `motors` already only holds running motors
     const drive = canDrive ? Math.max(-1, Math.min(1, input.drive)) : 0;
     const boost = drive !== 0 && input.boost;
     // Total motor Power, shared out between the driven wheels as a maximum torque each.
@@ -451,11 +463,15 @@ export class Rover {
       this.body.addTorque({ x: 0, y: 0, z: twist * m }, true);
     }
     // Energy: driving costs a little, boosting a lot more, a running tool a bit.
+    // ── parts: thirsty engines burn their energyUse on top while driving (only when there is energy) ──
+    const thirst = charged
+      ? motors.reduce((s, m) => s + (BY_ID[m.cell.id].energyUse ?? 0), 0)
+      : 0;
     this.energy = Math.max(
       0,
       this.energy -
         dt *
-          (Math.abs(drive) * (boost ? 1.15 : 0.34) +
+          (Math.abs(drive) * ((boost ? 1.15 : 0.34) + thirst) +
             (this.toolActive ? 0.25 : 0)),
     );
   }
@@ -631,11 +647,27 @@ export class Match {
           b = rover.parts[j];
         if (!adjacent(a.cell, b.cell)) continue;
         // a weapon's mount is as strong as the weapon itself; any other bond = the weaker part
-        const max = isTool(a.cell.id)
+        let max = isTool(a.cell.id)
           ? hold(a)
           : isTool(b.cell.id)
             ? hold(b)
             : Math.min(hold(a), hold(b));
+        // ── parts: rubber-band bundles tie the bonds around them tighter. A band boosts every bond that
+        // touches it or touches one of its neighbours (bonuses from several bands add up, max +100%).
+        let bonus = 0;
+        for (const band of rover.parts) {
+          const bb = BY_ID[band.cell.id].bondBonus;
+          if (!bb) continue;
+          if (
+            band === a ||
+            band === b ||
+            adjacent(band.cell, a.cell) ||
+            adjacent(band.cell, b.cell)
+          )
+            bonus += bb;
+        }
+        max *= 1 + Math.min(1, bonus);
+        // ── end parts ──
         list.push({ a, b, hp: max, max });
       }
     this.bonds.set(rover, list);
@@ -875,6 +907,8 @@ export class Match {
       // weapons resist being shaken loose (TOOL_CRASH_BOND_FACTOR)
       const shake = (part: Live) =>
         isTool(part.cell.id) ? TOOL_CRASH_BOND_FACTOR : 1;
+      // ── parts: squishy parts (sponge, eraser, spring, cork) soak up part of every crash ──
+      const soak = (part: Live) => 1 - Math.min(0.9, BY_ID[part.cell.id].absorb ?? 0);
       // Who drove into whom? Closing speed of each machine toward the other.
       const pa = a.rover.body.translation(),
         pb = b.rover.body.translation(),
@@ -894,8 +928,8 @@ export class Match {
           dmg *
           (bRams ? RAMMER_SHARE : 1) *
           (aRams && a.part.cell.id === "ram" ? RAM_CRASH_BONUS : 1);
-      this.damage(a.rover, a.part, onA * CRASH_HP_SHARE, onA * shake(a.part));
-      this.damage(b.rover, b.part, onB * CRASH_HP_SHARE, onB * shake(b.part));
+      this.damage(a.rover, a.part, onA * CRASH_HP_SHARE * soak(a.part), onA * shake(a.part) * soak(a.part));
+      this.damage(b.rover, b.part, onB * CRASH_HP_SHARE * soak(b.part), onB * shake(b.part) * soak(b.part));
     }
   }
   /** Parts of the two machines that are really touching right now (from the physics engine's contacts). */

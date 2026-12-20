@@ -18,6 +18,7 @@ import {View} from './view';
 import {WorkshopEditor,type EditorMode} from './editor';
 import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
+import {UNLOCK_TROPHIES} from './catalog'; // ── parts ──
 import './style.css';
 
 const VERSION='v0.1.10';
@@ -27,7 +28,7 @@ const STORE='crafty-rumble-v0.1';
 // ───────────── Economy rules (easy to tweak here) ─────────────
 const GEMS={VICTORY:6,DRAW:2,DEFEAT:1};              // gems per match result
 const TROPHIES={VICTORY:25,DRAW:10,DEFEAT:-8};       // trophies per result (never below 0)
-const TROPHY_NEED:Record<number,number>={1:0,2:100,3:250}; // part "unlock" tier → trophies needed (Trophy Road)
+const TROPHY_NEED:Record<number,number>=UNLOCK_TROPHIES; // ── parts: tier → trophies (1:0 2:100 3:250 4:450 5:700, catalog.ts) ──
 const CHEST_SLOTS=4;
 const CHEST_MINUTES=15;                              // how long a Wooden Chest takes to unlock (placeholder)
 

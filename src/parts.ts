@@ -21,12 +21,19 @@
  */
 import * as T from 'three';
 import {BY_ID,CELL,type PartId} from './catalog';
+// ── parts: household models, shared model toolkit (merging, animations) ──
+import {HOUSEHOLD_BUILD,HOUSEHOLD_WHEELS} from './household';
+import {partTemplate,clearPartKit,spinner,ledMat} from './partkit';
+// ── end parts ──
 
 // ───────────── part extras: wheels and tools ─────────────
 /** Wheel size in cell units. The axle is the model's origin and points along z (sideways). */
 export const WHEELS:Partial<Record<PartId,{radius:number;halfWidth:number}>>={
  cap:{radius:.6,halfWidth:.16},
- tire:{radius:.64,halfWidth:.22}
+ tire:{radius:.64,halfWidth:.22},
+ // ── parts: household wheels (button, spool, small/large tire, jar lid) ──
+ ...HOUSEHOLD_WHEELS
+ // ── end parts ──
 };
 /**
  * Tool damage rays in cell units, for a machine facing +x.
@@ -70,6 +77,7 @@ const rnd=(n:number)=>{const x=Math.sin(n*127.1+311.7)*43758.5453;return x-Math.
 
 // ───────────── the parts ─────────────
 const BUILD:Record<PartId,(g:T.Group,c:number)=>void>={
+ ...HOUSEHOLD_BUILD, // ── parts: household models (household.ts) ──
  core:(g)=>{ // the heart: dark armoured box with a glowing screen
   framedBlock(g,0x6f8478,0x2f3b3d,.5);bolts(g);
   box(g,0,.49,0,.5,.03,.36,0x173b2c);box(g,0,.505,0,.42,.01,.28,0x7ff0b0); // top screen
@@ -126,12 +134,17 @@ const BUILD:Record<PartId,(g:T.Group,c:number)=>void>={
   for(const x of [-.44,.44])box(g,x,0,0,.08,.96,.96,0x3a4744,.4,.6);
   box(g,0,-.42,0,.8,.1,.5,0x3a4744,.4,.6);
   cyl(g,-.02,.04,0,.33,.72,c,'x',.2);cyl(g,.22,.04,0,.335,.12,0xe1c68b,'x',.2);cyl(g,.39,.04,0,.14,.08,0xccc9b5,'x',.7);
+  {const led=new T.Mesh(cylGeo,ledMat(0x6cff9a));led.scale.set(.05,.04,.05);led.rotation.z=-Math.PI/2;led.position.set(-.46,.36,.3);g.add(led)} // ── parts: charge LED (pulses) ──
  },
  motor:(g,c)=>{ // toy motor in a vented metal housing, shaft out of the side
   framedBlock(g,c,0x4d5859,.6,['pz']);bolts(g);
   box(g,0,0,.49,.78,.78,.02,0x3b4546,.6);
   for(let i=0;i<5;i++)box(g,-.24+i*.12,.15,.5,.05,.34,.02,0x1e2526);
   cyl(g,0,-.22,.5,.09,.06,0xc9d2d4,'z',.9);
+  // ── parts: a little pinion gear on the shaft that turns (partkit.ts animates it) ──
+  const pin=spinner(g,'motor-gear','z',1.5);pin.position.set(0,-.22,.53);
+  cyl(pin,0,0,0,.13,.03,0xd5a54a,'z',.85);for(let i=0;i<8;i++){const a=i*Math.PI/4,t=box(pin,Math.cos(a)*.15,Math.sin(a)*.15,0,.05,.05,.03,0xd5a54a,.85);t.rotation.z=a}
+  // ── end parts ──
  },
  can:(g,c)=>{ // soda-can armour: crushed can plates riveted to a block
   framedBlock(g,c,0x7b8b93,.7);
@@ -166,8 +179,9 @@ const BUILD:Record<PartId,(g:T.Group,c:number)=>void>={
 };
 
 /** Builds a part's model at physics size (scaled by CELL), with shadows on. */
+// ── parts: each part type is built once, merged per material (far fewer draw calls) and then cloned (partkit.ts) ──
 export function createPart(id:PartId):T.Group{
- const g=new T.Group();g.name=id;BUILD[id](g,BY_ID[id].color);
- g.scale.setScalar(CELL);g.traverse(o=>{if(o instanceof T.Mesh){o.castShadow=true;o.receiveShadow=true}});return g;
+ return partTemplate(id,()=>{const g=new T.Group();g.name=id;BUILD[id](g,BY_ID[id].color);g.scale.setScalar(CELL);return g});
 }
-export function clearPartCaches(){boxGeo.dispose();cylGeo.dispose();coneGeo.dispose();for(const x of mats.values())x.dispose();mats.clear()}
+export function clearPartCaches(){clearPartKit();boxGeo.dispose();cylGeo.dispose();coneGeo.dispose();for(const x of mats.values())x.dispose();mats.clear()}
+// ── end parts ──
