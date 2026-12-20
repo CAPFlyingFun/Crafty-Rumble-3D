@@ -318,9 +318,9 @@ body.dragging-part{cursor:grabbing}
 :root{
   --navy:#131e33; --navy-2:#18263f; --navy-3:#1c2b47; --ink:#0c1424; --line:#2a3b5c; --muted:#a4b3cc;
   --go:#46c93a; --go-d:#2b8a22; --go-ink:#0f3a08;
-  --accent:#ff8a1f; --accent-d:#b85a0a; --accent-ink:#2a1200;
+  --accent:#ffc48a; --accent-d:#d18f55; --accent-ink:#3a1d00; /* pale orange (between white and orange) */
   --paper:#e3ecfb; --paper-d:#9fb2d6; --paper-ink:#14254a;
-  --green:#46c93a; --green-d:#2b8a22; --orange:#ff8a1f; --orange-d:#b85a0a;
+  --green:#46c93a; --green-d:#2b8a22; --orange:#ffc48a; --orange-d:#d18f55;
   --yellow:#ffcc33; --yellow-d:#b88c0a; --gold:#ffcc33;
   background:var(--ink);
 }
@@ -347,3 +347,9 @@ body.dragging-part{cursor:grabbing}
 .tabs2 button.on,.cats button.on{background:var(--accent);color:var(--accent-ink)}
 .part.active,.cmd.on{border-color:var(--accent)}
 .garage h1,.shop h1{text-shadow:0 2px 0 #000a}
+/* Trophy Road button on the pale orange: dark text */
+.btn.road,.btn.road .road-top{color:var(--accent-ink)}
+.btn.road .road-top .lil,.btn.road .road-top b{color:var(--accent-ink);font-weight:800}
+.btn.road .bar{background:#0c142433}
+.btn.road .bar i{background:#c2560a}
+.btn.orange svg,.btn.purple svg{color:var(--accent-ink);stroke:var(--accent-ink)}
