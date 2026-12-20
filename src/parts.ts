@@ -21,12 +21,19 @@
  */
 import * as T from 'three';
 import {BY_ID,CELL,type PartId} from './catalog';
+// ── parts: household models, shared model toolkit (merging, animations) ──
+import {HOUSEHOLD_BUILD,HOUSEHOLD_WHEELS} from './household';
+import {partTemplate,clearPartKit,spinner,ledMat} from './partkit';
+// ── end parts ──
 
 // ───────────── part extras: wheels and tools ─────────────
 /** Wheel size in cell units. The axle is the model's origin and points along z (sideways). */
 export const WHEELS:Partial<Record<PartId,{radius:number;halfWidth:number}>>={
  cap:{radius:.6,halfWidth:.16},
- tire:{radius:.64,halfWidth:.22}
+ tire:{radius:.64,halfWidth:.22},
+ // ── parts: household wheels (button, spool, small/large tire, jar lid) ──
+ ...HOUSEHOLD_WHEELS
+ // ── end parts ──
 };
 /**
  * Tool damage rays in cell units, for a machine facing +x.
@@ -37,13 +44,39 @@ export const TOOLS:Partial<Record<PartId,{rays:{from:[number,number,number];leng
  ram:{rays:[{from:[-.05,0,0],length:.8},{from:[-.05,.2,0],length:.8},{from:[-.05,-.2,0],length:.8},{from:[-.05,0,.28],length:.8},{from:[-.05,0,-.28],length:.8}]},
  // drill: the centre ray reaches the tip; the side rays stop where the cone is still that wide
  drill:{rays:[{from:[-.1,0,0],length:1.04},{from:[-.1,.22,0],length:.45},{from:[-.1,-.22,0],length:.45}]},
- saw:{rays:[{from:[.2,0,0],length:.62},{from:[.2,.32,0],length:.5},{from:[.2,-.32,0],length:.5}]}
+ saw:{rays:[{from:[.2,0,0],length:.62},{from:[.2,.32,0],length:.5},{from:[.2,-.32,0],length:.5}]},
+ // ── weapons: v0.1.11 household weapons (how each attacks lives in src/weapons/defs.ts) ──
+ // pencil: a long, thin lance — rays run all the way to the graphite point at x 1.62
+ pencil:{rays:[{from:[-.1,0,0],length:1.72},{from:[-.1,.1,0],length:1.5},{from:[-.1,-.1,0],length:1.5}]},
+ // fork: one ray per prong (each prong lands its own hit)
+ fork:{rays:[{from:[-.05,.3,0],length:.95},{from:[-.05,.1,0],length:.95},{from:[-.05,-.1,0],length:.95},{from:[-.05,-.3,0],length:.95}]},
+ // whisk: the wire balloon, centre and edges
+ whisk:{rays:[{from:[-.05,0,0],length:1.1},{from:[-.05,.22,0],length:.95},{from:[-.05,-.22,0],length:.95}]},
+ // stapler: the jaw's front edge
+ // lead v0.1.11: the jaw chomps DOWN and FORWARD, so it reaches past the rival's front wheels (was .88)
+ stapler:{rays:[{from:[-.05,0,0],length:1.25},{from:[-.05,.24,0],length:1.2},{from:[-.05,-.26,0],length:1.2}]},
+ // tape roller: the roll's front and the cutter teeth
+ tape:{rays:[{from:[-.05,0,0],length:.92},{from:[-.05,.25,0],length:.78},{from:[-.05,-.25,0],length:.78}]},
+ // flipper: low rays along the paddle (it scoops under the rival)
+ flipper:{rays:[{from:[-.05,-.32,0],length:1},{from:[-.05,-.12,0],length:.9},{from:[-.05,.1,0],length:.78}]},
+ // shooter / beam: ONE ray; its start is the muzzle where bands / the beam come out
+ bander:{rays:[{from:[.74,0,0],length:.2}]},
+ magnifier:{rays:[{from:[.62,0,0],length:.2}]}
+ // ── end weapons ──
 };
 
 // ───────────── shared materials and shapes ─────────────
 const mats=new Map<string,T.MeshStandardMaterial>();
 function m(color:number,roughness=.75,metalness=0){const k=`${color},${roughness},${metalness}`;let x=mats.get(k);if(!x){x=new T.MeshStandardMaterial({color,roughness,metalness});mats.set(k,x)}return x}
 const boxGeo=new T.BoxGeometry(1,1,1),cylGeo=new T.CylinderGeometry(1,1,1,20),coneGeo=new T.ConeGeometry(1,1,16);
+// ── weapons: a few extra shared shapes for the household weapons ──
+/** Ring (torus) of radius 1 with a thin tube; scaled per use. Six-sided cylinder for the pencil's hexagonal body. */
+const torusGeo=new T.TorusGeometry(1,.09,6,24),hexGeo=new T.CylinderGeometry(1,1,1,6);
+/** Magnifier lens: a see-through light-blue glass (one shared material). */
+const glassMat=new T.MeshStandardMaterial({color:0xbfe8ff,roughness:.05,metalness:.1,transparent:true,opacity:.45,emissive:0x2a5a78,emissiveIntensity:.25});
+/** Ring centred at (x,y,z) with radius r. `axis` is the direction the hole looks along. */
+function ring(g:T.Object3D,x:number,y:number,z:number,r:number,color:number,axis:'x'|'y'|'z'='z',metal=.6){const mesh=new T.Mesh(torusGeo,m(color,.45,metal));mesh.position.set(x,y,z);mesh.scale.setScalar(r);if(axis==='x')mesh.rotation.y=Math.PI/2;if(axis==='y')mesh.rotation.x=Math.PI/2;g.add(mesh);return mesh}
+// ── end weapons ──
 /** Box centred at (x,y,z) with size (w,h,d). */
 function box(g:T.Object3D,x:number,y:number,z:number,w:number,h:number,d:number,color:number,metal=0,rough=.75){const mesh=new T.Mesh(boxGeo,m(color,rough,metal));mesh.position.set(x,y,z);mesh.scale.set(w,h,d);g.add(mesh);return mesh}
 /** Cylinder (or cone) centred at (x,y,z), radius r, length len, lying along `axis`. A cone points toward +axis. */
@@ -70,6 +103,7 @@ const rnd=(n:number)=>{const x=Math.sin(n*127.1+311.7)*43758.5453;return x-Math.
 
 // ───────────── the parts ─────────────
 const BUILD:Record<PartId,(g:T.Group,c:number)=>void>={
+ ...HOUSEHOLD_BUILD, // ── parts: household models (household.ts) ──
  core:(g)=>{ // the heart: dark armoured box with a glowing screen
   framedBlock(g,0x6f8478,0x2f3b3d,.5);bolts(g);
   box(g,0,.49,0,.5,.03,.36,0x173b2c);box(g,0,.505,0,.42,.01,.28,0x7ff0b0); // top screen
@@ -126,12 +160,17 @@ const BUILD:Record<PartId,(g:T.Group,c:number)=>void>={
   for(const x of [-.44,.44])box(g,x,0,0,.08,.96,.96,0x3a4744,.4,.6);
   box(g,0,-.42,0,.8,.1,.5,0x3a4744,.4,.6);
   cyl(g,-.02,.04,0,.33,.72,c,'x',.2);cyl(g,.22,.04,0,.335,.12,0xe1c68b,'x',.2);cyl(g,.39,.04,0,.14,.08,0xccc9b5,'x',.7);
+  {const led=new T.Mesh(cylGeo,ledMat(0x6cff9a));led.scale.set(.05,.04,.05);led.rotation.z=-Math.PI/2;led.position.set(-.46,.36,.3);g.add(led)} // ── parts: charge LED (pulses) ──
  },
  motor:(g,c)=>{ // toy motor in a vented metal housing, shaft out of the side
   framedBlock(g,c,0x4d5859,.6,['pz']);bolts(g);
   box(g,0,0,.49,.78,.78,.02,0x3b4546,.6);
   for(let i=0;i<5;i++)box(g,-.24+i*.12,.15,.5,.05,.34,.02,0x1e2526);
   cyl(g,0,-.22,.5,.09,.06,0xc9d2d4,'z',.9);
+  // ── parts: a little pinion gear on the shaft that turns (partkit.ts animates it) ──
+  const pin=spinner(g,'motor-gear','z',1.5);pin.position.set(0,-.22,.53);
+  cyl(pin,0,0,0,.13,.03,0xd5a54a,'z',.85);for(let i=0;i<8;i++){const a=i*Math.PI/4,t=box(pin,Math.cos(a)*.15,Math.sin(a)*.15,0,.05,.05,.03,0xd5a54a,.85);t.rotation.z=a}
+  // ── end parts ──
  },
  can:(g,c)=>{ // soda-can armour: crushed can plates riveted to a block
   framedBlock(g,c,0x7b8b93,.7);
@@ -154,6 +193,71 @@ const BUILD:Record<PartId,(g:T.Group,c:number)=>void>={
   cyl(rotor,0,0,0,.5,.08,c,'z',.75);cyl(rotor,0,0,0,.12,.12,0x4b5759,'z',.6);
   for(let i=0;i<18;i++){const a=i*Math.PI/9,t=box(rotor,Math.cos(a)*.52,Math.sin(a)*.52,0,.12,.09,.07,0xe4e7df,.75);t.rotation.z=a+Math.PI/4}
  },
+ // ── weapons: v0.1.11 household weapons ──
+ pencil:(g,c)=>{ // pencil lance: yellow hexagonal pencil with a sharpened wood tip and graphite point
+  mountPlate(g);box(g,-.24,0,0,.3,.42,.42,0x8a6a3a,0,.85);                // wooden clamp block
+  const body=new T.Mesh(hexGeo,m(c,.6));body.position.set(.48,0,0);body.scale.set(.13,1.3,.13);body.rotation.z=-Math.PI/2;g.add(body);
+  for(const x of [-.1,.06])cyl(g,x,0,0,.145,.06,0xb9c2c4,'x',.8);        // metal clamp bands
+  cyl(g,1.26,0,0,.13,.28,0xe8c99a,'x',0,true);                            // sharpened wood
+  cyl(g,1.5,0,0,.05,.22,0x2f3336,'x',.4,true);                            // graphite point
+  box(g,.5,.131,0,1.1,.012,.03,0x2a2a2a);                                  // printed stripe
+ },
+ fork:(g,c)=>{ // fork prongs: a big steel fork head, four prongs stacked so the camera sees them all
+  mountPlate(g);box(g,-.24,0,0,.3,.5,.5,0x5b6668,.5,.6);                  // clamp
+  box(g,.02,0,0,.3,.78,.14,c,.85,.3);                                      // fork neck / palm
+  for(const y of [-.3,-.1,.1,.3]){cyl(g,.42,y,0,.045,.55,c,'x',.85);cyl(g,.79,y,0,.045,.18,c,'x',.85,true)} // prongs + points
+ },
+ whisk:(g,c)=>{ // egg-beater whisk: crank housing + a spinning balloon of steel loops
+  mountPlate(g);box(g,-.26,0,0,.32,.56,.6,0xc0563f,.2,.6);                 // red crank housing
+  cyl(g,-.02,0,0,.07,.24,0x8d989b,'x',.8);
+  const rotor=new T.Group();rotor.name='rotor';rotor.position.x=.5;g.add(rotor);
+  for(let i=0;i<4;i++){const loop=ring(rotor,0,0,0,.36,c,'y',.85);loop.rotation.set(0,0,0);loop.rotation.x=i*Math.PI/4;loop.scale.set(.42,.32,.32)} // wire loops round the spin axis
+  cyl(rotor,0,0,0,.035,.84,0x9aa4a8,'x',.8);                              // spine
+ },
+ stapler:(g,c)=>{ // stapler smasher: a desk stapler whose top jaw chomps down (the 'arm' swings on each hit)
+  mountPlate(g);box(g,.3,-.36,0,1.36,.14,.52,0x2a2f33,.4,.5);             // black base plate, as long as the jaw
+  box(g,.9,-.27,0,.2,.04,.3,0x9aa4a8,.85,.3);                              // steel anvil under the jaw
+  cyl(g,-.3,-.08,0,.1,.56,0x8d989b,'z',.8);                               // hinge pin
+  const arm=new T.Group();arm.name='arm';arm.position.set(-.3,-.08,0);g.add(arm); // pivot = the hinge
+  box(arm,.48,.24,0,1.02,.26,.5,c,.3,.45);                                 // blue top
+  box(arm,.48,.39,0,.9,.06,.4,0x5d8fd6,.3,.4);                             // shiny top strip
+  box(arm,.95,.08,0,.12,.2,.5,0xb9c2c4,.85,.3);                            // steel jaw lip
+ },
+ tape:(g,c)=>{ // tape roller: a dispenser holding a fat roll of sticky tape, with a toothed cutter
+  mountPlate(g);box(g,-.1,-.3,0,.7,.22,.5,0x4a4f72,.2,.6);                 // dispenser shell
+  const rotor=new T.Group();rotor.name='rotor';rotor.position.set(.28,.06,0);g.add(rotor);
+  cyl(rotor,0,0,0,.4,.36,c,'z',.05);                                       // the tape roll
+  cyl(rotor,0,0,0,.2,.38,0xa3895d,'z');                                    // cardboard core
+  cyl(rotor,0,0,0,.12,.4,0x4a4f72,'z',.3);                                 // hub
+  box(g,.62,-.18,0,.12,.14,.5,0x9aa4a8,.85,.3);                            // cutter
+  for(let i=0;i<6;i++)box(g,.7,-.12,-.2+i*.08,.06,.06,.03,0xdfe5e8,.9,.3);
+ },
+ flipper:(g,c)=>{ // spring flipper: a spatula paddle on a coil spring; the 'arm' snaps up on each hit
+  mountPlate(g);box(g,-.1,-.38,0,.72,.14,.6,0x50585a,.5,.5);              // base
+  for(let i=0;i<4;i++)ring(g,.08,-.27+i*.07,0,.13,0xd0d6d8,'y',.9);        // coil spring
+  const arm=new T.Group();arm.name='arm';arm.position.set(-.32,-.3,0);g.add(arm); // pivot at the back
+  box(arm,.66,0,0,1.15,.05,.6,c,.35,.45);                                  // green spatula blade
+  box(arm,1.22,-.02,0,.08,.04,.6,0xdce8d0,.4,.4);                          // thin front lip
+  for(const z of [-.15,0,.15])box(arm,.75,.03,z,.4,.012,.05,0x3e6b2c);     // slots
+ },
+ bander:(g,c)=>{ // rubber-band shooter: a clothespin-style stock with a Y fork and a stretched band
+  mountPlate(g);box(g,.1,-.05,0,.9,.16,.2,0xc79b62,0,.8);                 // wooden stock
+  box(g,-.06,-.22,0,.16,.3,.18,0xa57c4a,0,.8);                             // grip / trigger
+  for(const y of [-.22,.22])box(g,.62,y,0,.12,.32,.12,0xc79b62,0,.8);      // Y fork arms
+  box(g,.7,.24,0,.06,.04,.12,c);box(g,.7,-.24,0,.06,.04,.12,c);            // band loops on the tips
+  box(g,.4,0,0,.62,.035,.04,c);                                            // stretched band
+  ring(g,.74,0,0,.1,c,'x',0);                                               // loaded band at the muzzle
+ },
+ magnifier:(g,c)=>{ // magnifier heat beam: a handle and a big glass lens facing forward
+  mountPlate(g);box(g,-.24,0,0,.3,.36,.36,0x2d3436,.3,.6);
+  cyl(g,.06,0,0,.09,.4,0x2d3436,'x',.3);                                   // handle
+  // the lens head is turned 45° toward the camera so you can see it's a magnifying glass, not a stick
+  const head=new T.Group();head.position.set(.5,0,0);head.rotation.y=-Math.PI/4;g.add(head);
+  ring(head,0,0,0,.4,0x2d3436,'x',.4);                                     // black rim
+  const lens=new T.Mesh(cylGeo,glassMat);lens.scale.set(.37,.05,.37);lens.rotation.z=-Math.PI/2;head.add(lens);
+  cyl(head,0,0,0,.06,.08,c,'x',.2);                                        // bright focus glint
+ },
+ // ── end weapons ──
  gear:(g,c)=>{ // brass gear set into a block
   framedBlock(g,0x8a6a3a,0x5a4a32,.5,['pz','nz']);
   for(const z of [-.49,.49]){cyl(g,0,0,z,.32,.04,c,'z',.7);for(let i=0;i<12;i++){const a=i*Math.PI/6,t=box(g,Math.cos(a)*.36,Math.sin(a)*.36,z,.12,.1,.04,c,.7);t.rotation.z=a}cyl(g,0,0,z,.08,.06,0x3a3328,'z',.8)}
@@ -166,8 +270,9 @@ const BUILD:Record<PartId,(g:T.Group,c:number)=>void>={
 };
 
 /** Builds a part's model at physics size (scaled by CELL), with shadows on. */
+// ── parts: each part type is built once, merged per material (far fewer draw calls) and then cloned (partkit.ts) ──
 export function createPart(id:PartId):T.Group{
- const g=new T.Group();g.name=id;BUILD[id](g,BY_ID[id].color);
- g.scale.setScalar(CELL);g.traverse(o=>{if(o instanceof T.Mesh){o.castShadow=true;o.receiveShadow=true}});return g;
+ return partTemplate(id,()=>{const g=new T.Group();g.name=id;BUILD[id](g,BY_ID[id].color);g.scale.setScalar(CELL);return g});
 }
-export function clearPartCaches(){boxGeo.dispose();cylGeo.dispose();coneGeo.dispose();for(const x of mats.values())x.dispose();mats.clear()}
+export function clearPartCaches(){clearPartKit();boxGeo.dispose();torusGeo.dispose();hexGeo.dispose();cylGeo.dispose();coneGeo.dispose();for(const x of mats.values())x.dispose();mats.clear()}
+// ── end parts ──

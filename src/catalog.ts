@@ -14,7 +14,20 @@ export type PartId =
   | 'drill'
   | 'saw'
   | 'gear'
-  | 'axle';
+  | 'axle'
+  // ── parts: household part ids (v0.1.11, see the HOUSEHOLD section below) ──
+  | HouseholdId
+  // ── end parts ──
+  // ── weapons: new household weapons (v0.1.11) ──
+  | 'pencil'
+  | 'fork'
+  | 'whisk'
+  | 'stapler'
+  | 'flipper'
+  | 'tape'
+  | 'bander'
+  | 'magnifier';
+  // ── end weapons ──
 /**
  * One buildable part. Every part has HP and Mass; the other stats only matter for some part types
  * (v0.1.7 battle redo). Agents A (driving) and D (Workshop) read these exact field names.
@@ -57,9 +70,26 @@ export interface Part {
   damage?: number;
   /** Old name: tool energy per second = energyPerHit × hitsPerSec (filled in automatically). */
   energy?: number;
+  // ── parts: household-part stats (v0.1.11) ──
+  /** Wheel/track marker: 'wheel' = round wheel on a hinge, 'track' = tread on the chassis. (cap/tire/track are wheels by id.) */
+  drive?: 'wheel' | 'track';
+  /** Motor that runs on its own spring (wind-up): it still drives with no battery / no energy left. */
+  selfPowered?: boolean;
+  /** Extra energy per second this motor burns while the machine is driving (thirsty engines). */
+  energyUse?: number;
+  /** Share (0..1) of CRASH damage this part soaks up (sponge, eraser, spring). Weapon hits are not reduced. */
+  absorb?: number;
+  /** Bounciness of this part's collision shape (0..1). Springs bounce rammers back. */
+  bounce?: number;
+  /** Rubber bands: every bond touching this part, or touching a neighbour of it, gets this much stronger (0.3 = +30%). */
+  bondBonus?: number;
+  // ── end parts ──
 }
 /** Extra stats a part can have (everything that is not the basic name/HP/mass info). */
-type Extra = Pick<Part, 'atk' | 'hitsPerSec' | 'energyPerHit' | 'power' | 'energyCap' | 'grip' | 'topSpeed' | 'defense'>;
+type Extra = Pick<Part, 'atk' | 'hitsPerSec' | 'energyPerHit' | 'power' | 'energyCap' | 'grip' | 'topSpeed' | 'defense'>
+  // ── parts: household stats can be passed to p() too ──
+  & Pick<Part, 'hold' | 'drive' | 'selfPowered' | 'energyUse' | 'absorb' | 'bounce' | 'bondBonus'>;
+// ── end parts ──
 /**
  * v0.1.7: every part's HP is 3× the original numbers, so a single crash can't pop a part off.
  * (The numbers in the PARTS list below are the original ones; this multiplies them.)
@@ -123,34 +153,124 @@ export const PARTS: Part[] = [
   p('can', 'Soda-can armor', 'Frame', 53, 0.38, 31, 1, 0xb0bec5, 'Thin metal shielding.', { defense: 0.3 }),
   // Tools: ATK per hit × hits per second = damage per second (ram 8, drill 22, saw 27 — same as v0.1.6).
   // energyPerHit × hitsPerSec ≈ the old energy-per-second (ram 0.35, drill 1.8, saw 2.6).
-  p('ram', 'Toothpick ram', 'Tool', 30, 0.22, 17, 1, 0xdab688, 'Passive little spikes.', {
+  p('ram', 'Toothpick ram', 'Tool', 30, 0.22, 17, 1, 0xdab688, 'Cheap toothpick spikes. Every hit shoves the rival back, and charging in with it hits extra hard.', {
     atk: 4,
     hitsPerSec: 2,
     energyPerHit: 0.175,
   }),
-  p('drill', 'Twist drill', 'Tool', 50, 0.72, 65, 1, 0xe6aa60, 'Steady contact damage and dirt removal.', {
+  p('drill', 'Twist drill', 'Tool', 50, 0.72, 65, 1, 0xe6aa60, 'Spinning bit: steady damage that bores through weapons into the part behind. Digs dirt.', {
     atk: 4.4,
     hitsPerSec: 5,
     energyPerHit: 0.36,
   }),
-  p('saw', 'Rotary blade', 'Tool', 44, 0.6, 77, 3, 0xb4c5c7, 'Fast contact damage.', {
+  p('saw', 'Rotary blade', 'Tool', 44, 0.6, 77, 3, 0xb4c5c7, 'Fast spinning blade: the most damage up close, but hungry for energy.', {
     atk: 9,
     hitsPerSec: 3,
     energyPerHit: 0.87,
   }),
+  // ── weapons: new household weapons (v0.1.11) ──
+  // Each one has its own job (see src/weapons/defs.ts for HOW it attacks). They are NOT balanced to be
+  // equal on purpose: pick the one that suits your machine. DPS = atk × hitsPerSec when every hit lands.
+  p('pencil', 'Pencil lance', 'Tool', 22, 0.2, 24, 1, 0xf2c23a,
+    'Longest reach. Pokes first and punches through weapons and armor, but weak hits and a brittle shaft.', {
+    atk: 5, hitsPerSec: 1.6, energyPerHit: 0.3,
+  }),
+  p('fork', 'Fork prongs', 'Tool', 34, 0.34, 38, 1, 0xc9d1d4,
+    'Four prongs, each lands its own hit. Shreds wide, flat bodies; poor against a narrow tip.', {
+    atk: 1.6, hitsPerSec: 3, energyPerHit: 0.18,
+  }),
+  p('whisk', 'Egg-beater whisk', 'Tool', 36, 0.42, 58, 2, 0xd8dde0,
+    'Whirls fast with tiny hits. Double damage on light parts, half on armor.', {
+    atk: 1.5, hitsPerSec: 8, energyPerHit: 0.1,
+  }),
+  p('stapler', 'Stapler smasher', 'Tool', 52, 0.95, 70, 2, 0x3b6fb6,
+    'Slow, heavy CHOMP. Big hits that shake parts loose and shove the rival back. Heavy and hungry.', {
+    atk: 12, hitsPerSec: 0.55, energyPerHit: 2.6, // lead v0.1.11: was 16 / 0.6, before its jaw could reach past wheels
+  }),
+  p('tape', 'Tape roller', 'Tool', 40, 0.4, 30, 1, 0xe9e4cf,
+    'Sticky! Each hit gums up the rival for 2 s: slower wheels, weaker pushes and a slower weapon. Low damage.', {
+    atk: 7, hitsPerSec: 2, energyPerHit: 0.25, // lead v0.1.11: was 4 (too weak alone)
+  }),
+  p('flipper', 'Spring flipper', 'Tool', 34, 0.6, 82, 3, 0x7fbf5a,
+    'A spatula on a spring: FLINGS the rival into the air; it slams down on its own parts. Little direct damage.', {
+    atk: 9, hitsPerSec: 0.45, energyPerHit: 1.6, // lead v0.1.11: was 6 / 0.25 (fights ran to time-up)
+  }),
+  p('bander', 'Rubber-band shooter', 'Tool', 34, 0.3, 88, 3, 0xe0604a,
+    'Shoots rubber bands from range. Hits before they reach you, but drinks energy and is flimsy.', {
+    atk: 9, hitsPerSec: 1.3, energyPerHit: 1,
+  }),
+  p('magnifier', 'Magnifier heat beam', 'Tool', 24, 0.36, 110, 3, 0x9fd8ff,
+    'Focuses sunlight into a long beam that ignores armor. Low damage, very energy hungry, fragile glass.', {
+    atk: 2.2, hitsPerSec: 6, energyPerHit: 0.2,
+  }),
+  // ── end weapons ──
   p('gear', 'Brass gear', 'Drive', 34, 0.38, 39, 2, 0xc2924a, 'Decorative transmission block for now.'),
   p('axle', 'Mini axle', 'Drive', 32, 0.32, 21, 1, 0x909fa6, 'Structural axle adapter for now.'),
+  // ── parts: household parts are added from HOUSEHOLD (below) ──
 ];
+// ── end parts ──
+// ───────────── parts: HOUSEHOLD PARTS (v0.1.11, agent: parts) ─────────────
+/**
+ * Everyday-object parts. Every one has a clear strength AND a weakness, so there is no single
+ * "best" part — light vs tough, grip vs speed, power vs thirst.
+ * (HP numbers here are the original scale; p() multiplies them by HP_SCALE like every other part.)
+ * Unlock tiers: 1 = start, 2 = 100 trophies, 3 = 250, 4 = 450, 5 = 700 (see UNLOCK_TROPHIES).
+ * Their 3D models live in household.ts; wheel sizes in HOUSEHOLD_WHEELS there.
+ */
+export type HouseholdId =
+  | 'popsicle' | 'band' | 'lego' | 'cork' | 'eraser' | 'sponge' | 'spring'
+  | 'cardarmor' | 'coin' | 'tin'
+  | 'button' | 'spool' | 'tire_s' | 'tire_l' | 'lid' | 'tread' | 'tread_l'
+  | 'aa' | 'nine' | 'fuel' | 'windup' | 'engine';
+export const HOUSEHOLD: Part[] = [
+  // ── structure: light vs tough vs squishy ──
+  p('popsicle', 'Popsicle-stick crib', 'Frame', 30, 0.2, 12, 1, 0xe9c98f, 'Light log-cabin frame. Cheap and springy, but splinters fast.', { hold: 65 }),
+  p('band', 'Rubber-band bundle', 'Frame', 26, 0.15, 24, 1, 0xd9534a, 'Ties everything around it on tighter: +30% holding strength nearby. Weak itself.', { hold: 70, bondBonus: 0.3 }),
+  p('lego', 'Toy brick', 'Frame', 44, 0.4, 26, 2, 0x2f6fd6, 'Studs click in tight: the strongest hold of any block.', { hold: 120, defense: 0.05 }),
+  p('cork', 'Cork block', 'Frame', 28, 0.08, 16, 1, 0xc59a63, 'Featherweight and a little cushiony (soaks 25% of crashes).', { hold: 45, absorb: 0.25 }),
+  p('eraser', 'Eraser block', 'Frame', 40, 0.42, 22, 2, 0xf29bb0, 'Rubbery: soaks up 40% of crash damage. Heavy for its size.', { hold: 60, absorb: 0.4 }),
+  p('sponge', 'Sponge bumper', 'Frame', 20, 0.05, 18, 2, 0xf5d547, 'Squishes crashes away (−65%), but drills and saws tear right through.', { hold: 40, absorb: 0.65 }),
+  p('spring', 'Spring block', 'Frame', 34, 0.36, 34, 3, 0x8fb4c9, 'Boing! Bounces rammers back and soaks 35% of crash damage.', { hold: 70, absorb: 0.35, bounce: 0.7 }),
+  // ── armor: block more damage, carry more weight ──
+  p('cardarmor', 'Cardboard armor', 'Frame', 30, 0.13, 14, 1, 0xb08a5a, 'Cheap layered shielding. Blocks 15%.', { hold: 45, defense: 0.15 }),
+  p('coin', 'Coin-mail plate', 'Frame', 58, 0.78, 48, 3, 0xc98a4b, 'Overlapping coins block 40% of damage. Heavy!', { hold: 100, defense: 0.4 }),
+  p('tin', 'Tin-can bulwark', 'Frame', 75, 0.95, 64, 4, 0xc7ccd0, 'A whole can of beans: blocks 45%, but it is a brick to haul.', { hold: 105, defense: 0.45 }),
+  // ── wheels & treads: grip vs speed vs size ──
+  p('button', 'Button wheel', 'Drive', 22, 0.16, 14, 1, 0xe0573f, 'Tiny and quick, but low grip and almost no ground clearance.', { hold: 45, grip: 0.85, topSpeed: 3.8, drive: 'wheel' }),
+  p('spool', 'Thread-spool wheel', 'Drive', 40, 0.38, 24, 1, 0xd8b07a, 'Wide wooden flanges: steady grip, modest speed.', { hold: 65, grip: 1.0, topSpeed: 2.9, drive: 'wheel' }),
+  p('tire_s', 'Small rubber tire', 'Drive', 45, 0.5, 34, 2, 0x2d3233, 'A compact grippy tire for light builds.', { hold: 70, grip: 1.15, topSpeed: 3.1, drive: 'wheel' }),
+  p('tire_l', 'Large rubber tire', 'Drive', 95, 1.25, 95, 4, 0x2a2f30, 'Big, grippy and fast. Needs a clear ring of space in its row.', { hold: 85, grip: 1.35, topSpeed: 3.9, drive: 'wheel' }),
+  p('lid', 'Jar-lid wheel', 'Drive', 55, 0.7, 60, 3, 0xc93a2e, 'Huge and fast, but slippery metal. Needs a clear ring of space.', { hold: 70, grip: 0.95, topSpeed: 4.3, drive: 'wheel' }),
+  p('tread', 'Toy tank tread', 'Drive', 70, 0.85, 58, 2, 0x56635b, 'Line several up in a row for a full tank track. Slow, huge grip.', { hold: 85, grip: 1.55, topSpeed: 2.4, drive: 'track' }),
+  p('tread_l', 'Heavy tank tread', 'Drive', 120, 1.6, 110, 5, 0x4a5550, 'Monster tread: the most grip there is, armored (10%), very heavy.', { hold: 100, grip: 1.75, topSpeed: 2.2, defense: 0.1, drive: 'track' }),
+  // ── power: energy vs weight, push vs thirst ──
+  p('aa', 'AA battery pack', 'Power', 30, 0.3, 16, 1, 0x3fa66b, 'Two AA cells: a little energy, very light.', { hold: 60, energyCap: 32 }),
+  p('nine', '9V battery', 'Power', 40, 0.5, 40, 2, 0x2e6fb0, 'Compact and punchy: lots of energy for its size.', { hold: 70, energyCap: 80 }),
+  p('fuel', 'Fuel bottle', 'Power', 26, 0.9, 55, 3, 0xe0743a, 'A huge energy tank, but heavy and fragile. Protect it!', { hold: 45, energyCap: 150 }),
+  p('windup', 'Wind-up motor', 'Power', 30, 0.26, 22, 1, 0x4c8fd6, 'Clockwork: keeps driving even with no energy left. Weak push.', { hold: 65, power: 16, selfPowered: true }),
+  p('engine', 'Toy-car engine', 'Power', 64, 1.15, 90, 4, 0xb8402f, 'Big push, big thirst: burns extra energy while driving.', { hold: 90, power: 58, energyUse: 0.4 }),
+];
+PARTS.push(...HOUSEHOLD);
+/** Trophies needed for each part `unlock` tier (Trophy Road). Tiers 4–5 are new in v0.1.11. */
+export const UNLOCK_TROPHIES: Record<number, number> = { 1: 0, 2: 100, 3: 250, 4: 450, 5: 700 };
+/** Gives drive (motors / engines / wind-up). */
+export const isMotor = (id: PartId) => (BY_ID[id]?.power || 0) > 0;
+/** Stores energy (batteries, fuel). */
+export const isBattery = (id: PartId) => (BY_ID[id]?.energyCap || 0) > 0;
+// ───────────── end parts ─────────────
 export const BY_ID = Object.fromEntries(PARTS.map((p) => [p.id, p])) as Record<PartId, Part>;
 /**
  * Holding strength per part (v0.1.7). Crashes mostly shake parts loose by stressing these bonds;
  * a bond snaps when its stress passes its strength. Soft materials hold weakly, metal/wood strongly.
  */
-const HOLD: Record<PartId, number> = {
+const HOLD: Partial<Record<PartId, number>> = {
   core: 140, sugar: 30, wood: 90, cardboard: 50, stick: 60, cap: 55, tire: 75, track: 90,
   battery: 70, motor: 75, can: 95, ram: 60, drill: 85, saw: 80, gear: 80, axle: 70,
+  // ── weapons: holding strength of the new weapons (a weapon's mount is as strong as the weapon) ──
+  pencil: 45, fork: 120, whisk: 70, stapler: 95, tape: 70, flipper: 85, bander: 80, magnifier: 75,
+  // ── end weapons ──
 };
-for (const part of PARTS) part.hold = HOLD[part.id];
+for (const part of PARTS) part.hold ??= HOLD[part.id]; // parts: household parts bring their own hold
 export interface Cell {
   x: number;
   y: number;
@@ -188,7 +308,7 @@ export function connected(cells: Cell[]): Set<string> {
   }
   return seen;
 }
-export const wheel = (id: PartId) => id === 'cap' || id === 'tire' || id === 'track';
+export const wheel = (id: PartId) => id === 'cap' || id === 'tire' || id === 'track' || !!BY_ID[id]?.drive; // parts: + household wheels/treads
 export function validate(cells: Cell[]): string | null {
   if (cells.filter((c) => c.id === 'core').length !== 1) return 'Exactly one core is required.';
   if (
@@ -216,9 +336,9 @@ export function ready(cells: Cell[]): string | null {
     validate(cells) ||
     (!cells.some((c) => wheel(c.id))
       ? 'Add a wheel or track.'
-      : !cells.some((c) => c.id === 'motor')
+      : !cells.some((c) => isMotor(c.id)) // parts: any motor/engine counts
         ? 'Add a motor.'
-        : !cells.some((c) => c.id === 'battery')
+        : !cells.some((c) => isBattery(c.id) || BY_ID[c.id]?.selfPowered) // a wind-up motor needs no battery
           ? 'Add a battery.'
           : null)
   );

@@ -405,3 +405,194 @@ body.dragging-part{cursor:grabbing}
 .tool{background:rgba(232,72,60,.76);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 18px rgba(150,30,20,.35)}
 .ability{background:rgba(110,80,225,.72);border:2px solid rgba(255,204,51,.85);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 18px rgba(60,30,150,.35)}
 @media (prefers-reduced-motion: reduce){.btn:active:not(:disabled)::after{animation:none}}
+
+/* ============ v0.1.11 UI polish (agent ui) ============
+   Same Midnight Toy + Liquid Glass look; this block only fixes fit, spacing and tap sizes so every
+   screen works on an iPhone 15 Plus in landscape (932×430) down to small phones (667×375). */
+
+/* --- bigger, more consistent tap targets (Apple's guideline is 44 px) --- */
+.seg button{height:40px;padding:0 12px;font-size:13px}
+.chip{height:44px;padding:0 14px}
+.tabs2 button{height:38px}
+.cats button{height:34px;font-size:12px}
+.build-seg button{height:38px;white-space:nowrap}
+.setting select{min-height:40px;min-width:84px;padding:8px 10px}
+.hud-right{gap:8px}
+/* the chest slot that is counting down: its class used to be "timer", which also styled it like the
+   big battle clock (huge text spilling out of the slot) */
+.slot.unlocking{background:rgba(58,74,112,.55)!important}
+.slot b{white-space:nowrap;font-size:10px;line-height:1.1}
+.slot{min-height:44px;min-width:0}
+
+/* --- FPS badge: small, top-centre, never under a button --- */
+.fps{left:50%;right:auto;bottom:auto;top:8px;transform:translateX(-50%);z-index:3;font-weight:800;
+  background:rgba(12,20,38,.6);border:1px solid var(--glass-edge);border-radius:999px;padding:2px 8px;color:#dbe4f5;white-space:nowrap}
+.arena .fps{top:calc(var(--st) + 52px)}
+
+/* --- Workshop: Reset / Core only moved to the top-left of the build area (frees the bottom bar).
+   Hidden while the ghost panel (same corner) is open. --- */
+.bp-tools{position:absolute;left:10px;top:10px;display:flex;gap:6px;z-index:3}
+.bp-tools .btn.small{height:40px}
+.build:has(.ghost-panel.on) .bp-tools{display:none}
+/* while the ghost waits, its panel already shows the message: don't repeat it at the bottom */
+.build:has(.ghost-panel.on) .build-bar .hint{display:none}
+.tabs2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.build-bar{gap:10px}
+.build-bar .btn.lil.test-btn{white-space:nowrap;padding:0 16px}
+
+/* --- Ghost panel: nudge buttons were 32×28 px, now 40×36 (easier with a thumb) --- */
+.ghost-panel{min-width:150px;max-width:190px;padding:7px;gap:5px}
+.nudge-row{grid-template-columns:42px 1fr 42px;gap:5px}
+.nudge-row button{height:36px;font-size:14px}
+.ghost-actions{grid-template-columns:42px 1fr;gap:5px}
+.ghost-actions .btn{min-height:40px;font-size:14px}
+.ghost-panel .shop-link{min-height:36px}
+
+/* --- Shop: soft fade at the bottom edge instead of a hard cut, room to scroll the last row clear --- */
+.shop-grid{padding-bottom:14px;-webkit-mask-image:linear-gradient(#000 calc(100% - 18px),transparent);mask-image:linear-gradient(#000 calc(100% - 18px),transparent)}
+.shop-card .btn.small{min-width:72px;height:44px}
+
+/* --- Settings: two columns in landscape so it fits a 375 px-tall screen with no scrolling --- */
+.modal{width:min(660px,94vw);max-height:calc(100dvh - 20px);padding:12px 18px 14px;gap:4px}
+.modal-head h2{font-size:24px}
+.settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 22px}
+.settings-col h3{margin:4px 0 0;font:800 11px Nunito,system-ui,sans-serif;letter-spacing:.6px;text-transform:uppercase;color:var(--accent)}
+.setting{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:10px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.08)}
+.setting small{grid-column:1;grid-row:2;font-size:11px;color:var(--muted);font-weight:700;line-height:1.2}
+.setting select{grid-column:2;grid-row:1/3}
+.modal-foot{display:flex;align-items:center;gap:12px;margin-top:8px}
+.modal-foot .small{flex:1;margin:0}
+.modal-foot .btn{min-width:130px}
+
+/* --- "Glass effects: Off": no backdrop blur (it is the most expensive part of the UI on older
+   phones); panels become a little more solid so text stays readable --- */
+:root.no-glass{--glass:rgba(17,27,48,.9);--glass-strong:rgba(12,20,38,.96)}
+:root.no-glass *,:root.no-glass *::before,:root.no-glass *::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+
+/* --- small landscape phones (667×375, 740×360 …) --- */
+@media (max-width:820px){
+  :root{--side-w:clamp(190px,29vw,214px)}
+  .cats{gap:3px}
+  .cats button{font-size:11px;padding:0;min-width:0}
+  /* top bars: smaller title, compact totals; gems aren't used in the Workshop so that pill hides there */
+  .garage h1,.shop h1{font-size:21px}
+  .garage .topbar .row-gap>.pill:last-child{display:none}
+  .statbar{gap:7px;padding:6px 9px;font-size:10px}
+  .statbar b{font-size:12px}
+  .pill{font-size:13px;padding:4px 10px 4px 5px}
+  .pill svg{width:18px;height:18px}
+  /* parts list: one card per row, stats on one line (two narrow columns stacked them 3 lines tall) */
+  .partgrid{grid-template-columns:1fr}
+  .part{min-height:0;padding:5px 8px 6px}
+  .part-stats{flex-wrap:nowrap;overflow:hidden}
+  .wide{display:none}
+  .seg button{padding:0 9px;font-size:12px}
+  .build-bar .btn.lil.test-btn{font-size:16px;padding:0 12px}
+  .cmd b{font-size:12px}
+  /* battle: names hide (the YOU / BOT badges already say who is who) so the bars stay one line */
+  .plate-top b{display:none}
+  .plate{width:min(250px,33vw)}
+  .timer{font-size:21px;padding:4px 12px}
+  .tabs2.inline button{padding:0 10px}
+}
+@media (max-height:380px){
+  .sidebar .tabs2 button{height:34px}
+  .cats button{height:32px}
+  .build-seg button{height:34px}
+  .ghost-panel{top:6px;left:6px;padding:6px;gap:4px}
+  .nudge-row button{height:34px}
+  .ghost-actions .btn{min-height:38px}
+  .results{gap:6px}
+  .reward{min-height:32px;font-size:14px}
+}
+/* The settings card sits on a dark dimmer, so its blur showed almost nothing but cost a lot: the 3D scene
+   behind keeps animating, so a big blurred area must be recomputed every frame. Solid glass instead. */
+.modal{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:rgba(14,22,40,.97)!important}
+
+/* --- first-time guide tips (v0.1.11) --- */
+.coach{position:fixed;z-index:70;width:min(290px,60vw);padding:10px 12px;border-radius:16px;
+  background:rgba(14,22,40,.95);border:1px solid rgba(255,196,138,.7);box-shadow:0 10px 30px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.2);
+  animation:coachIn .25s ease-out both}
+.coach small{display:block;font-size:10px;font-weight:900;letter-spacing:.5px;color:var(--accent);text-transform:uppercase}
+.coach b{display:block;font:800 17px 'Exo 2',Nunito,system-ui,sans-serif;margin:2px 0}
+.coach p{margin:0 0 8px;font-size:12.5px;line-height:1.35;color:#dbe4f5;font-weight:700}
+.coach .row-gap{justify-content:flex-end}
+.coach .btn.small{height:40px}
+.coach-target{outline:2px solid rgba(255,196,138,.9);outline-offset:3px;animation:coachGlow 1.2s ease-in-out infinite alternate}
+@keyframes coachIn{from{opacity:0;transform:translateY(6px)}}
+@keyframes coachGlow{to{outline-color:rgba(255,196,138,.25)}}
+@media (prefers-reduced-motion:reduce){.coach,.coach-target{animation:none}}
+
+/* --- Settings: how to play + save code --- */
+.settings-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.settings-actions .btn.small{height:40px;flex:1;min-width:120px;white-space:nowrap}
+.save-code{width:100%;height:56px;margin-top:8px;border-radius:10px;border:1px solid var(--glass-edge);background:rgba(0,0,0,.35);color:#dbe4f5;
+  font:600 11px ui-monospace,Menlo,monospace;padding:6px 8px;resize:none;-webkit-user-select:text;user-select:text}
+
+/* --- "New version available" (service worker update) --- */
+.update-toast{position:fixed;z-index:80;left:50%;bottom:calc(var(--sb) + 8px);transform:translateX(-50%);display:flex;gap:10px;align-items:center;
+  padding:10px 16px;border-radius:999px;background:rgba(14,22,40,.95);border:1px solid #7FE06A;box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:13px;min-height:44px}
+.update-toast span{color:#9eeab1;font-weight:900}
+
+/* --- results: the reason you won or lost stays readable as its own chip --- */
+.result-reason{background:rgba(14,22,40,.72);border:1px solid var(--glass-edge);border-radius:999px;padding:4px 14px;margin-top:0;text-align:center;max-width:90vw}
+
+/* --- battle intro: finding opponent → VS cards with POWER → 3 · 2 · 1 · RUMBLE! (v0.1.11) --- */
+.intro{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
+  background:radial-gradient(ellipse at center,rgba(8,14,28,.25),rgba(8,14,28,.6));cursor:pointer}
+.intro-find{display:flex;align-items:center;gap:10px;padding:10px 20px;border-radius:999px;background:var(--glass-strong);border:1px solid var(--glass-edge);
+  font:800 18px 'Exo 2',Nunito,system-ui,sans-serif;animation:introPop .25s ease-out both}
+.intro-find.found{color:#9eeab1}
+.spinner{width:18px;height:18px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:var(--accent);animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.intro-vs{display:flex;align-items:center;gap:16px}
+.intro-vs .vs{font-size:34px;color:var(--accent);text-shadow:0 3px 0 #0008}
+.intro-card{display:flex;align-items:center;gap:10px;padding:10px 16px 10px 10px;border-radius:18px;background:var(--glass-strong);border:1px solid var(--glass-edge);
+  box-shadow:var(--glass-hi);min-width:200px;animation:introLeft .35s cubic-bezier(.2,1.3,.4,1) both}
+.intro-card.rival{animation:introRight .35s .3s cubic-bezier(.2,1.3,.4,1) both;flex-direction:row-reverse;text-align:right;padding:10px 10px 10px 16px}
+.intro-card b{display:block;font-size:15px}
+.intro-card .intro-style{display:block;font-size:11px;opacity:.7;text-transform:uppercase;letter-spacing:.06em}
+.intro-weather{margin-top:10px;padding:4px 14px;border-radius:999px;background:var(--glass-strong);border:1px solid var(--glass-edge);font-weight:700;font-size:13px;animation:introRight .35s .5s both}
+.intro-card .power{display:block;font-size:11px;font-weight:900;color:var(--muted);letter-spacing:.4px}
+.intro-card .power em{font-style:normal;font:800 22px 'Exo 2',Nunito,sans-serif;color:var(--gold);margin-left:4px}
+.intro-skip{font-size:11px;font-weight:800;color:#ffffffa0}
+.count{font-size:min(120px,30vh);line-height:1;color:#fff;text-shadow:0 6px 0 #0009,0 0 24px rgba(0,0,0,.5);animation:countIn .4s ease-out both}
+.count.go{color:var(--go);font-size:min(90px,22vh)}
+@keyframes introPop{from{opacity:0;transform:scale(.85)}}
+@keyframes introLeft{from{opacity:0;transform:translateX(-60px)}}
+@keyframes introRight{from{opacity:0;transform:translateX(60px)}}
+@keyframes countIn{0%{opacity:0;transform:scale(1.8)}40%{opacity:1;transform:scale(1)}100%{opacity:.85}}
+@media (prefers-reduced-motion:reduce){.intro *{animation:none!important}}
+
+/* --- boost button: ring = battery left; dims when there isn't enough to boost --- */
+.boost::after{content:'';position:absolute;inset:-1px;border-radius:50%;pointer-events:none;
+  background:conic-gradient(#8fe9ff calc(var(--e,1)*360deg),rgba(255,255,255,.12) 0);
+  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 calc(100% - 4px));mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 calc(100% - 4px))}
+.boost.empty{filter:saturate(.35) brightness(.8)}
+.boost.nope{animation:nope .3s}
+@keyframes nope{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+
+/* --- Workshop: green ↑ upgrade badge on part cards + the upgrade card --- */
+.part-top{position:relative}
+.up-badge{display:grid;place-items:center;width:22px;height:22px;margin-right:auto;margin-left:4px;border-radius:50%;
+  background:linear-gradient(180deg,#7dea66,#36b82c);color:#0f3a08;font-weight:900;font-size:14px;line-height:1;box-shadow:0 0 0 2px rgba(0,0,0,.25);position:relative}
+.up-badge::after{content:'';position:absolute;inset:-11px} /* bigger invisible tap area */
+.up-card{width:min(340px,90vw);gap:8px}
+.up-name{display:block;font:800 18px 'Exo 2',Nunito,sans-serif}
+.up-card small{font-size:12px;color:var(--muted);font-weight:800}
+.up-row{display:grid;grid-template-columns:1fr auto 18px auto;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.05);font-weight:800;font-size:14px}
+.up-row span{color:var(--muted);font-size:12px}
+.up-row i{font-style:normal;color:var(--muted);text-align:center}
+.up-row .next{color:#9eeab1}
+.up-card .btn.lil{height:48px;font-size:18px}
+.up-card .btn svg{width:18px;height:18px}
+
+/* --- results: rows slide in one after another --- */
+.results>*{animation:rowIn .35s ease-out both}
+.results .result-title{animation-delay:0s}.results .result-reason{animation-delay:.08s}
+.reward-list>*{animation:rowIn .35s ease-out both}
+.reward-list>*:nth-child(1){animation-delay:.18s}.reward-list>*:nth-child(2){animation-delay:.28s}.reward-list>*:nth-child(3){animation-delay:.38s}
+.reward-list>*:nth-child(4){animation-delay:.48s}.reward-list>*:nth-child(5){animation-delay:.58s}.reward-list>*:nth-child(6){animation-delay:.68s}
+.results>.btn{animation-delay:.7s}
+@keyframes rowIn{from{opacity:0;transform:translateY(10px)}}
+@media (prefers-reduced-motion:reduce){.results>*,.reward-list>*{animation:none}}

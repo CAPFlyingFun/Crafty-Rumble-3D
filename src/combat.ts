@@ -10,6 +10,7 @@
  * In both cases the part that is hit blocks some of it with its `defense`.
  */
 import { BY_ID, partStats, type PartId } from "./catalog";
+import { WEAPONS } from "./weapons/defs";
 
 /**
  * Crash force (in physics force units, about "newtons") that counts as a real hit.
@@ -40,11 +41,11 @@ export const CLASH_FACTOR = 0.25;
  * and this share of the hit carries THROUGH to the part right behind it. Drills punch through best,
  * saws a bit less, a ram mostly just bashes.
  */
-export const PIERCE: Partial<Record<PartId, number>> = {
-  drill: 0.4,
-  saw: 0.3,
-  ram: 0.3,
-};
+export const PIERCE: Partial<Record<PartId, number>> = Object.fromEntries(
+  Object.entries(WEAPONS)
+    .filter(([, w]) => w?.pierce)
+    .map(([id, w]) => [id, w!.pierce!]),
+); // v0.1.11: read from each weapon's spec (ram 0.3 · drill 0.4 · saw 0.3 unchanged, see weapons/defs.ts)
 /** How far (m) past the enemy weapon a piercing hit can still reach. */
 export const PIERCE_REACH = 0.9;
 /**
@@ -66,9 +67,13 @@ export const isTool = (id: PartId) => (BY_ID[id].atk || 0) > 0;
 export function defenseOf(id: PartId) {
   return Math.min(0.95, Math.max(0, BY_ID[id].defense || 0));
 }
-/** Damage that gets through after the hit part's defense. */
-export function afterDefense(id: PartId, raw: number) {
-  return raw * (1 - defenseOf(id));
+/**
+ * Damage that gets through after the hit part's defense.
+ * `armorPierce` (0..1, v0.1.11) is the share of that defense the weapon ignores
+ * (pencil 0.5, magnifier 1 = armor does nothing).
+ */
+export function afterDefense(id: PartId, raw: number, armorPierce = 0) {
+  return raw * (1 - defenseOf(id) * (1 - Math.min(1, Math.max(0, armorPierce))));
 }
 /**
  * Raw crash damage (before defense) for one contact.
@@ -102,3 +107,30 @@ export interface HitMark {
 }
 /** How long a hit stays in Match.hits (seconds). */
 export const HIT_MARK_SECONDS = 1.2;
+
+// ── weapons: v0.1.11 weapon extras ──
+/** Bands and other projectiles can be in the air at once, at most this many per match (a hard cap). */
+export const MAX_PROJECTILES = 12;
+/**
+ * Flipper slam: a flung machine that lands hard hurts the part it lands on. Damage = SLAM_DAMAGE for each
+ * m/s of falling speed above SLAM_MIN_SPEED (before defense). Its bonds take SLAM_BOND_FACTOR × that.
+ */
+export const SLAM_DAMAGE = 6, // lead v0.1.11: was 3 (flipper fights ran to time-up)
+  SLAM_MIN_SPEED = 1,
+  SLAM_BOND_FACTOR = 1.5;
+/** Upper limit for a flipper's launch (m/s up) so an upgraded flipper can't throw a machine out of the arena. */
+export const MAX_LAUNCH = 6;
+/**
+ * Whisk-style bonus: how much a hit on `id` is multiplied by, given the weapon's lightBonus.
+ * Light parts (mass below the limit) take `light`×, armored parts (any defense) take `armored`×.
+ */
+export function lightBonus(
+  id: PartId,
+  bonus?: { mass: number; light: number; armored: number },
+) {
+  if (!bonus) return 1;
+  const p = BY_ID[id];
+  if ((p.defense || 0) > 0) return bonus.armored;
+  return p.mass < bonus.mass ? bonus.light : 1;
+}
+// ── end weapons ──

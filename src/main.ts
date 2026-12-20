@@ -10,26 +10,31 @@
  * The 3D canvas is ONE element that gets moved into whichever screen needs it.
  */
 import * as R from '@dimforge/rapier3d-compat';
-import { Vector3 } from 'three';
-import { setAISalt } from './ai';
+import { Quaternion, Vector3 } from 'three';
+import { setAISalt, setStyle } from './ai';
+// ── ai: rival roster + progression (src/rivals.ts, src/progression.ts, src/progress-ui.ts) ──
+import {matchRival,practiceRival,setupRival,machinePower,RIVALS,type RivalSetup} from './rivals';
+import {TROPHY_NEED,migrateProgress,applyMatch,ensureDaily,openChest,PRACTICE_COINS,rerollChest,collectChest,claimMission,claimMissionBonus,dealsFor,buyDeal,dayKey,addMission,commanderLevel,type ProgressFields,type Chest} from './progression';
+import {chestSlots,sheetHTML,resultRows,missionsReady,badge,powerTag,type Sheet} from './progress-ui';
+// ── end ai ──
 import type { HitMark } from './combat';
 import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,ready,copyCells,rank,stats,reward,fresh,partStats} from './catalog';
 import {View} from './view';
 import {WorkshopEditor,type EditorMode} from './editor';
 import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
+// ── env: experimental hills arena toggle ──
+import {hillsEnabled,setHillsEnabled} from './environment/hills';
+// ── end env ──
+import {initGraphics,getGraphics,setGraphics,onFps,perfFrame,averageFps,type QualitySetting} from './perf';
 import './style.css';
 
-const VERSION='v0.1.10';
+const VERSION='v0.1.11';
 const app=document.getElementById(import.meta.env.MODE==='inline'?'cr-inline-root-011':'app') as HTMLDivElement;
 const STORE='crafty-rumble-v0.1';
 
-// ───────────── Economy rules (easy to tweak here) ─────────────
-const GEMS={VICTORY:6,DRAW:2,DEFEAT:1};              // gems per match result
-const TROPHIES={VICTORY:25,DRAW:10,DEFEAT:-8};       // trophies per result (never below 0)
-const TROPHY_NEED:Record<number,number>={1:0,2:100,3:250}; // part "unlock" tier → trophies needed (Trophy Road)
-const CHEST_SLOTS=4;
-const CHEST_MINUTES=15;                              // how long a Wooden Chest takes to unlock (placeholder)
+// ───────────── Economy rules ─────────────
+// ── ai: gems, trophies, Trophy Road, chests, missions and rewards now live in src/progression.ts ──
 
 // Commanders: placeholder characters until real artwork exists. Effects are shown but not applied in battle yet.
 const COMMANDERS=[
@@ -40,22 +45,37 @@ const COMMANDERS=[
 type CommanderId=typeof COMMANDERS[number]['id'];
 
 // Save data: the original v0.1 save plus the new currencies. Older saves are upgraded on load.
-interface Chest {kind:'wood';readyAt:number|null}   // readyAt null = waiting to start unlocking
-interface FullSave extends Save {gems:number;trophies:number;chests:Chest[];commander:CommanderId}
-const freshSave=():FullSave=>({...fresh(),gems:0,trophies:0,chests:[],commander:'rusty'});
+// ── ai: chests have kinds (wood/silver/gold); v0.1.11 progression fields (streak, missions, shards …) ──
+interface FullSave extends Save,ProgressFields {gems:number;trophies:number;chests:Chest[];commander:CommanderId;
+  /** ui v0.1.11: first-time guide — index of the next tip to show; GUIDE_DONE once finished or skipped */
+  guide?:number}
+const freshSave=():FullSave=>migrateProgress({...fresh(),gems:0,trophies:0,chests:[] as Chest[],commander:'rusty' as CommanderId});
 let save:FullSave=freshSave();
 try{collisionDebug.show=localStorage.getItem('crafty-rumble-debug-colliders')==='on'}catch{}
-try{const raw=localStorage.getItem(STORE);if(raw){const s=JSON.parse(raw);
- if(s?.blueprints&&s.mode&&s.inventory&&s.levels&&Number.isFinite(s.credits)&&!validate(s.blueprints.Fixed)&&!validate(s.blueprints.Free)){
-  // Upgrade an older save: keep everything, add the new currencies.
-  // Old saves unlocked parts by XP level, so give matching trophies so nothing gets re-locked.
-  save={...s,gems:Number.isFinite(s.gems)?s.gems:0,trophies:Number.isFinite(s.trophies)?s.trophies:Math.max(0,(rank(s.xp)-1)*125),chests:Array.isArray(s.chests)?s.chests:[],commander:COMMANDERS.some(c=>c.id===s.commander)?s.commander:'rusty'};
- }}}catch{}
+// Checks a stored save and upgrades an older one (also used by "Import save code" in Settings).
+// Returns null when the data isn't a usable save.
+function upgradeSave(s:any):FullSave|null{
+ if(!(s?.blueprints&&s.mode&&s.inventory&&s.levels&&Number.isFinite(s.credits)&&!validate(s.blueprints.Fixed)&&!validate(s.blueprints.Free)))return null;
+ // Upgrade an older save: keep everything, add the new currencies.
+ // Old saves unlocked parts by XP level, so give matching trophies so nothing gets re-locked.
+ const out:FullSave={...s,gems:Number.isFinite(s.gems)?s.gems:0,trophies:Number.isFinite(s.trophies)?s.trophies:Math.max(0,(rank(s.xp)-1)*125),chests:Array.isArray(s.chests)?s.chests:[],commander:COMMANDERS.some(c=>c.id===s.commander)?s.commander:'rusty'};
+ // ui: players who already fought before the guide existed don't need it
+ if(!Number.isFinite(out.guide))out.guide=(out.wins||0)+(out.losses||0)>0?GUIDE_DONE:0;
+ return out}
+const GUIDE_DONE=99;
+try{const raw=localStorage.getItem(STORE);if(raw){const up=upgradeSave(JSON.parse(raw));if(up)save=up}}catch{}
 // v0.1.7: the starter build now has a wood block behind the ram. Saves that still have the exact
 // old starter (sugar cube there) get the same swap, so nobody is stuck with the weak mount.
 {const old=JSON.stringify(STARTER.map(c=>c.x===1&&c.y===0&&c.z===0?{...c,id:'sugar'}:c));
  for(const b of ['Fixed','Free'] as const)if(JSON.stringify(save.blueprints[b])===old){save.blueprints[b]=copyCells(STARTER);save.inventory.wood=Math.max(save.inventory.wood||0,5)}}
+// ── ai: add the v0.1.11 progression fields to older saves (keeps everything else) ──
+save=migrateProgress(save);ensureDaily(save,new Date());
+// ── end ai ──
 const persist=()=>{try{localStorage.setItem(STORE,JSON.stringify(save))}catch{}};
+// ── ui: graphics settings (quality preset, glass blur, FPS badge) live in perf.ts with their own storage key.
+// The old save.quality ('auto'|'low'|'high') is only read once, to start from the player's earlier choice.
+initGraphics(save.quality);
+// ── end ui ──
 
 // ───────────── App state ─────────────
 type Page='home'|'garage'|'arena'|'shop';
@@ -63,7 +83,11 @@ let page:Page='home',sandbox=false,testDrive=false,selection:PartId='sugar';
 let editMode:EditorMode=save.build==='Fixed'?'replace':'place';
 let category:'Frame'|'Drive'|'Power'|'Tool'='Frame',sideTab:'parts'|'commander'='parts',shopTab:'parts'|'upgrades'='parts';
 let settings=false,fps=0,match:Match|null=null,rewarded=false,toastTimer=0,readyPhysics=false,view:View|null=null,webGLError='';
-let lastRewards:{coins:number;gems:number;trophies:number;chest:boolean}|null=null;
+// ── ai: results summary, the current rival, and which progression sheet is open ──
+let lastRewards:ReturnType<typeof applyMatch>|null=null;
+let rival:(RivalSetup&{playerPower?:number})|null=null,sheet:Sheet=null,practice=false;
+// ── end ai ──
+let physicsFailed=false; // ui: physics engine failed to start → show a Reload button instead of an endless "Loading…"
 let sandboxCells=copyCells(save.blueprints[save.build]);
 const blueprint=()=>sandbox?sandboxCells:save.blueprints[save.build];
 const driving=()=>save.mode.landscape;   // landscape-only game: one driving setting
@@ -99,6 +123,8 @@ const ICON={
  right:'<svg viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M9 4l9 8-9 8z"/></svg>',
  chest:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="9" width="18" height="12" rx="2" fill="#C8874A" stroke="#4B2C14" stroke-width="1.8"/><path d="M3 9a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4" fill="#A86B36" stroke="#4B2C14" stroke-width="1.8"/><rect x="10" y="11" width="4" height="4" rx="1" fill="#FFC83D" stroke="#4B2C14" stroke-width="1.5"/></svg>'
 };
+// ── ui: FPS badge (5 s average from perf.ts; text is filled in by onFps below) ──
+const fpsBadge=()=>getGraphics().fps?`<div class="fps" id="fps" aria-hidden="true">${fps?fps+' FPS':'-- FPS'}</div>`:'';
 const pill=(icon:string,value:string)=>`<div class="pill">${icon}<span>${value}</span></div>`;
 const currencies=()=>`${pill(ICON.coin,fmt(save.credits))}${pill(ICON.gem,fmt(save.gems))}`;
 
@@ -107,11 +133,7 @@ function nextMilestone(){const needs=[...new Set(PARTS.map(p=>TROPHY_NEED[p.unlo
 function trophyRoad(){const m=nextMilestone();const prev=Math.max(0,...Object.values(TROPHY_NEED).filter(n=>n<=save.trophies));const pct=m?100*(save.trophies-prev)/Math.max(1,m.need-prev):100;return {m,pct}}
 
 // ───────────── HOME ─────────────
-function chestSlot(i:number){const c=save.chests[i];if(!c)return `<div class="slot empty" aria-label="Empty chest slot"></div>`;
- const now=Date.now();
- if(c.readyAt&&c.readyAt<=now)return `<button class="slot ready" data-chest="${i}" aria-label="Wooden chest ready to open">${ICON.chest}<b>OPEN!</b></button>`;
- if(c.readyAt){const m=Math.ceil((c.readyAt-now)/60000);return `<button class="slot timer" data-chest="${i}" aria-label="Wooden chest unlocking">${ICON.chest}<b>${m>=60?Math.floor(m/60)+'h '+m%60+'m':m+'m'}</b></button>`}
- return `<button class="slot locked" data-chest="${i}" aria-label="Wooden chest, tap to unlock">${ICON.chest}<b>Unlock</b></button>`}
+// ── ai: chest slots come from progress-ui.ts (kinds, timers, open-now) ──
 function home(){const c=commander(),{m,pct}=trophyRoad();return `<div class="screen home">
  <div class="scene" id="canvasMount"></div>
  <div class="topbar">
@@ -120,18 +142,19 @@ function home(){const c=commander(),{m,pct}=trophyRoad();return `<div class="scr
  </div>
  <div class="left-col">
   <button class="tile" data-page="shop">${ICON.cart}Shop</button>
-  <button class="tile" data-act="soon" data-soon="Daily prizes">${ICON.cal}Daily</button>
-  <button class="tile" data-act="soon" data-soon="Missions">${ICON.list}Missions</button>
+  <button class="tile" data-prog="daily">${ICON.cal}Daily</button>
+  <button class="tile" data-prog="missions">${ICON.list}Missions${badge(missionsReady(save))}</button>
  </div>
  <div class="right-col">
-  <button class="card commander-card" data-act="commander"><div class="portrait" style="background:${c.color}">${ICON.user}</div><div><small>COMMANDER</small><b>${c.type} · ${c.name}</b><em>${c.perk}</em></div></button>
-  <div class="card"><small>CHEST SLOTS</small><div class="slots">${Array.from({length:CHEST_SLOTS},(_,i)=>chestSlot(i)).join('')}</div></div>
+  <button class="card commander-card" data-act="commander"><div class="portrait" style="background:${c.color}">${ICON.user}</div><div><small>COMMANDER</small><b>${c.type} · ${c.name} · LV ${commanderLevel(save.shards[c.id]||0).level}</b><em>${c.perk}</em></div></button>
+  <div class="card"><small>CHEST SLOTS</small><div class="slots">${chestSlots(save)}</div></div>
  </div>
  <div class="bottom-bar">
-  <button class="btn purple road" data-act="road"><span class="road-top"><b class="lil">Trophy Road</b><span>${m?fmt(save.trophies)+' / '+fmt(m.need):'Complete'}</span></span><span class="bar"><i style="width:${pct}%"></i></span></button>
+  <button class="btn purple road" data-prog="road"><span class="road-top"><b class="lil">Trophy Road</b><span>${m?fmt(save.trophies)+' / '+fmt(m.need):'Complete'}</span></span><span class="bar"><i style="width:${pct}%"></i></span></button>
   <button class="btn orange lil" data-page="garage">${ICON.wrench}Workshop</button>
   <span class="grow"></span>
-  <button class="btn yellow lil rumble" data-act="start" ${!readyPhysics||!!ready(blueprint())?'disabled':''}>${readyPhysics?'RUMBLE!':'Loading…'}</button>
+  <button class="btn dark small practice" data-act="practice" title="Easy rival · ${PRACTICE_COINS.VICTORY} coins for a win · no trophies at stake" ${!readyPhysics||!!ready(blueprint())?'disabled':''}>Practice</button>
+  ${physicsFailed?`<button class="btn yellow lil rumble" data-act="reload">Reload</button>`:`<button class="btn yellow lil rumble" data-act="start" ${!readyPhysics||!!ready(blueprint())?'disabled':''}>${readyPhysics?'RUMBLE!':'Loading…'}</button>`}
  </div>
  ${ready(blueprint())?`<div class="home-notice">${text(ready(blueprint())!)} · open the Workshop</div>`:''}
  <div class="version">${VERSION}</div>
@@ -192,10 +215,24 @@ function buildTotals(cells:Cell[]){const lv=(id:PartId)=>save.levels[id]||1;let 
 function partCard(id:PartId){const p=BY_ID[id],lv=save.levels[id]||1,ok=available(id),left=sandbox?'∞':String(Math.max(0,owned(id)-count(id)));
  const [label,value]=keyStat(id,lv);
  const corner=ok?`×${left} · LV ${lv}`:`${ICON.trophy}${fmt(TROPHY_NEED[p.unlock]??0)}`;
+ // ui: green ↑ = you can upgrade this part right now (tap the badge for the upgrade card)
+ const up=!sandbox&&canUpgrade(id)?`<span class="up-badge" data-upcard="${id}" role="button" aria-label="Upgrade ${text(p.name)}">↑</span>`:'';
  return `<button data-select="${id}" class="part ${selection===id?'active':''} ${ok?'':'locked'}" style="--part-color:${hex(p.color)}">
- <span class="part-top"><i class="swatch"></i><span class="part-own">${corner}</span></span>
+ <span class="part-top"><i class="swatch"></i>${up}<span class="part-own">${corner}</span></span>
  <b class="part-name">${p.name}</b>
  <span class="part-stats"><em>HP ${fmt(p.hp*hpScale(lv))}</em><em title="Holding strength: how well it's bolted on">HOLD ${fmt(partStats(id,lv).hold)}</em><em>${label} ${value}</em></span></button>`}
+// ── ui: Workshop upgrade card (same price rule as the Shop's Upgrades tab) ──
+const upgradeCost=(id:PartId)=>Math.max(20,BY_ID[id].price)*(save.levels[id]||1);
+const canUpgrade=(id:PartId)=>{const lv=save.levels[id]||1;return id!=='core'&&owned(id)>0&&available(id)&&lv<10&&save.credits>=upgradeCost(id)};
+let upCard:PartId|null=null;
+function upgradeCard(id:PartId){const p=BY_ID[id],lv=save.levels[id]||1,max=lv>=10,cost=upgradeCost(id),ok=canUpgrade(id);
+ const row=(label:string,a:string,b:string)=>`<div class="up-row"><span>${label}</span><b>${a}</b>${max?'':`<i>→</i><b class="next">${b}</b>`}</div>`;
+ const [kl,kv]=keyStat(id,lv),[,kn]=keyStat(id,Math.min(10,lv+1));
+ return `<div class="modal-bg up-bg"><section class="modal card up-card" role="dialog" aria-label="Upgrade ${text(p.name)}" style="--part-color:${hex(p.color)}">
+ <div class="row-gap spread"><div class="row-gap"><i class="swatch big"></i><div><b class="up-name">${text(p.name)}</b><small>LV ${lv}${max?' · MAX':` → LV ${lv+1}`}</small></div></div><button class="icon-btn" data-act="closeUp" aria-label="Close">✕</button></div>
+ ${row('Health',fmt(p.hp*hpScale(lv)),fmt(p.hp*hpScale(lv+1)))}${row('Holding',fmt(partStats(id,lv).hold),fmt(partStats(id,Math.min(10,lv+1)).hold))}${kl!=='MASS'?row(kl,kv,kn):''}
+ <button class="btn ${ok?'green':'dark'} lil" data-upgrade="${id}" ${ok?'':'disabled'}>${max?'Max level':`Upgrade · ${ICON.coin}${fmt(cost)}`}</button></section></div>`}
+// ── end ui ──
 function editorButtons(){const tools:[EditorMode,string][]=save.build==='Fixed'?[['replace','Replace']]:[['place','Attach'],['move','Move'],['remove','Remove'],['replace','Replace']];
  return `<div class="seg">${tools.map(([id,n])=>`<button data-edit="${id}" class="${editMode===id?'active':''}" aria-pressed="${editMode===id}">${n}</button>`).join('')}</div>`}
 function editorHint(){return editMode==='move'?'Drag a block onto another face.':editMode==='remove'?'Tap a block to remove it.':editMode==='replace'?'Drag a part onto a block to swap it.':'Drag a part onto your machine.'}
@@ -209,7 +246,19 @@ function ghostPanel(){const p=editor?.pending;if(!p)return '';const ok=!!p.plan.
  <div class="ghost-msg ${ok?(rm?'warn':'ok'):'bad'}">${text(p.plan.message)}</div>
  ${lacking&&!sandbox?`<button class="btn yellow small shop-link" data-page="shop">Go to Shop</button>`:''}
  <div class="ghost-actions"><button class="btn dark small" data-act="ghostCancel" aria-label="Cancel">✕</button><button class="btn ${rm?'red':'green'} small" data-act="ghostPlace" ${ok?'':'disabled'}>${label}</button></div>`}
-function syncGhostPanel(){const el=$('ghostPanel');if(el){el.innerHTML=ghostPanel();el.classList.toggle('on',!!editor?.pending)}}
+function syncGhostPanel(){const el=$('ghostPanel');if(el){el.innerHTML=ghostPanel();el.classList.toggle('on',!!editor?.pending)}frameInsets()}
+// ── ui: tell the 3D view which edges of the canvas are covered by buttons/panels, so the Workshop and
+// home camera frames the machine in the free space (long builds never sit under a panel) ──
+function frameInsets(){if(!view||!canvas.isConnected)return;const c=canvas.getBoundingClientRect();if(!c.width)return;
+ const box=(sel:string)=>{const e=document.querySelector(sel);if(!e)return null;const r=e.getBoundingClientRect();return r.width&&r.height?r:null};
+ let l=0,t=0,r=0,b=0;
+ if(page==='garage'){const tools=box('.view-tools'),giz=box('.gizmo'),bar=box('.build-bar'),ghost=editor?.pending?box('.ghost-panel'):null;
+  r=Math.max(0,c.right-Math.min(tools?.left??c.right,giz?.left??c.right));b=bar?c.bottom-bar.top+6:0;l=ghost?ghost.right-c.left+4:0;t=8}
+ else if(page==='home'){const lc=box('.left-col'),rc=box('.right-col'),tb=box('.home .topbar'),bb=box('.bottom-bar');
+  l=lc?lc.right-c.left:0;r=rc?c.right-rc.left:0;t=tb?tb.bottom-c.top:0;b=bb?c.bottom-bb.top:0}
+ view.setInsets(l,t,r,b)}
+addEventListener('resize',()=>requestAnimationFrame(frameInsets));
+// ── end ui ──
 function garage(){const s=buildTotals(blueprint()),c=commander();return `<div class="screen garage">
  <div class="topbar">
   <div class="row-gap"><button class="icon-btn" data-page="home" aria-label="Back to home">${ICON.back}</button><h1 class="lil">Workshop</h1>${sandbox?'<span class="tag">Sandbox</span>':''}</div>
@@ -220,42 +269,44 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
   ${sideTab==='parts'?`
   <div class="cats">${(['Frame','Drive','Power','Tool'] as const).map(k=>`<button data-category="${k}" class="${category===k?'on':''}">${CAT_LABEL[k]}</button>`).join('')}</div>
   <div class="partgrid">${PARTS.filter(p=>p.id!=='core'&&p.category===category).map(p=>partCard(p.id)).join('')}</div>
-  <div class="seg build-seg"><button data-build="Fixed" class="${save.build==='Fixed'?'active':''}">Fixed chassis</button><button data-build="Free" class="${save.build==='Free'?'active':''}">Free blocks</button></div>`
+  <div class="seg build-seg"><button data-build="Fixed" class="${save.build==='Fixed'?'active':''}">Fixed<span class="wide"> chassis</span></button><button data-build="Free" class="${save.build==='Free'?'active':''}">Free<span class="wide"> blocks</span></button></div>`
   :`<div class="cmdlist">${COMMANDERS.map(k=>`<button data-commander="${k.id}" class="cmd ${k.id===c.id?'on':''}"><span class="portrait" style="background:${k.color}">${ICON.user}</span><span><b>${k.name}</b><small>${k.type}</small><em>${k.perk}</em></span></button>`).join('')}<p class="small">Placeholder commanders. Their perks will apply in battle soon.</p></div>`}
  </aside>
  <section class="build">
   <div class="scene" id="canvasMount"></div>
   <div class="view-tools"><button class="icon-btn" data-act="rotate" aria-label="Rotate view">${ICON.rotate}</button><button class="icon-btn" data-act="homeView" aria-label="Reset camera">${ICON.house}</button></div>
-  <div class="fps" id="fps">${fps||'--'} FPS</div>
+  ${fpsBadge()}
+  <div class="bp-tools"><button class="btn dark small" data-act="resetBlueprint">Reset</button>${save.build==='Free'?'<button class="btn dark small" data-act="clear">Core only</button>':''}</div>
   <div class="gizmo" id="gizmo" aria-label="View axes: tap X, Y or Z to look along it"></div>
   <div class="ghost-panel ${editor?.pending?'on':''}" id="ghostPanel">${ghostPanel()}</div>
   <div class="build-bar">
-   <button class="btn dark small" data-act="resetBlueprint">Reset</button>${save.build==='Free'?'<button class="btn dark small" data-act="clear">Core only</button>':''}
    ${editorButtons()}
    <div class="hint" id="editorHint" aria-live="polite">${ready(blueprint())?text(ready(blueprint())!):editorHint()}</div>
-   <button class="btn green lil" data-act="test" ${!readyPhysics||!!ready(blueprint())?'disabled':''}>Test drive</button>
+   <button class="btn green lil test-btn" data-act="test" ${!readyPhysics||!!ready(blueprint())?'disabled':''}>Test drive</button>
   </div>
  </section>
  ${settings?settingsModal():''}
+ ${upCard&&!settings?upgradeCard(upCard):''}
 </div>`}
 
 // ───────────── BATTLE ─────────────
 // Battle name plate (v0.1.7): big bar = whole-machine HP (every part's HP added up), small core badge = the core's HP,
 // thin blue bar = energy. Losing the core loses the match at once, so the badge turns red when the core is low.
 function plate(side:'you'|'rival'){const you=side==='you',k=you?'p':'e';return `<div class="plate ${side}">
- ${you?'<div class="avatar">YOU</div>':''}<div class="plate-body"><div class="plate-top">${you?`<b>You</b><span class="core-chip" id="${k}CoreChip" title="Core HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span><span id="${k}HP">100%</span>`:`<span id="${k}HP">100%</span><span class="core-chip" id="${k}CoreChip" title="Core HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span><b>Rival bot</b>`}</div>
+ ${you?'<div class="avatar">YOU</div>':''}<div class="plate-body"><div class="plate-top">${you?`<b>You</b>${rival?.playerPower?powerTag(rival.playerPower):''}<span class="core-chip" id="${k}CoreChip" title="Core HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span><span id="${k}HP">100%</span>`:`<span id="${k}HP">100%</span><span class="core-chip" id="${k}CoreChip" title="Core HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span>${rival?powerTag(rival.power):''}<b>${text(rival?.rival.name??'Rival bot')}</b>`}</div>
  <div class="hp"><i id="${k}Bar" style="width:100%"></i></div><div class="thin"><i id="${k}Energy" class="energy" style="width:100%"></i></div></div>
- ${you?'':'<div class="avatar rival-av">BOT</div>'}</div>`}
+ ${you?'':`<div class="avatar rival-av"${rival?` style="background:${rival.rival.color};color:#0c1424"`:''}>${rival?text(rival.rival.name.slice(0,3).toUpperCase()):'BOT'}</div>`}</div>`}
 function arena(){const auto=driving()==='auto';return `<div class="screen arena">
  <div class="scene" id="canvasMount"></div>
  <div class="hud">${plate('you')}<div class="timer lil" id="time">2:00</div>${plate('rival')}</div>
- <div class="hud-right"><button class="chip ${auto?'on':''}" data-mode="${auto?'manual':'auto'}">AUTO ${auto?'ON':'OFF'}</button><button class="icon-btn small" data-act="pause" aria-label="${match?.paused?'Resume':'Pause'}">${match?.paused?ICON.play:ICON.pause}</button></div>
+ <div class="hud-right"><button class="chip ${auto?'on':''}" data-mode="${auto?'manual':'auto'}">AUTO ${auto?'ON':'OFF'}</button><button class="icon-btn" data-act="pause" aria-label="${match?.paused?'Resume':'Pause'}">${match?.paused?ICON.play:ICON.pause}</button></div>
  <div class="dmg-layer" id="dmg"></div>
- <div class="fps" id="fps">${fps||'--'} FPS</div>
+ ${intro?'<div class="intro" id="intro" role="button" aria-label="Skip intro"></div>':''}
+ ${fpsBadge()}
  ${auto?`<button class="ai-pill" data-mode="manual">AI is driving · tap to drive</button>`:`<div class="pad left"><button data-hold="reverse" aria-label="Reverse">${ICON.left}</button><button data-hold="forward" aria-label="Forward">${ICON.right}</button></div>`}
  <div class="pad right">
   <button class="ability" data-act="soon" data-soon="Commander abilities">${ICON.user}<small>${commander().type.toUpperCase()}</small></button>
-  ${auto?'':'<button class="boost lil" data-hold="boost">BOOST</button><button class="tool lil" data-hold="tool">TOOL</button>'}
+  ${auto?'':'<button class="boost lil" data-hold="boost" id="boostBtn" style="--e:1"><span>BOOST</span></button><button class="tool lil" data-hold="tool">TOOL</button>'}
  </div>
  ${match?.paused&&!match.result?`<div class="pause-cover"><div class="card pause-card"><h2 class="lil">Paused</h2><button class="btn green lil" data-act="pause">Resume</button><button class="btn dark" data-act="quit">Leave battle</button></div></div>`:''}
  ${match?.result&&match.finish>=FINISH_SHOW?results():''}
@@ -264,16 +315,14 @@ function arena(){const auto=driving()==='auto';return `<div class="screen arena"
 // ───────────── RESULTS ─────────────
 function results(){const r=match!.result!,title=r==='VICTORY'?'VICTORY!':r==='DEFEAT'?'DEFEAT':'DRAW',{m,pct}=trophyRoad();
  if(sandbox||testDrive)return `<div class="results"><h1 class="lil result-title ${r.toLowerCase()}">${title}</h1><div class="result-reason">${text(match!.reason)}</div><div class="card note">${testDrive?'Test drive':'Sandbox match'} · no rewards</div><div class="row-gap"><button class="btn dark" data-page="garage">Workshop</button><button class="btn green lil" data-act="continue">Continue</button></div></div>`;
+ // ── ai: reward rows (coins/gems/trophies, streak, first win, Trophy Road, missions, chest) from progress-ui.ts ──
  const g=lastRewards!;
  return `<div class="results"><h1 class="lil result-title ${r.toLowerCase()}">${title}</h1><div class="result-reason">${text(match!.reason)}</div>
- <div class="reward-list">
-  <div class="reward">Coins<span class="chip-val coin">${ICON.coin}+${g.coins}</span></div>
-  <div class="reward">Gems <small>win 6 · draw 2 · loss 1</small><span class="chip-val gem">${ICON.gem}+${g.gems}</span></div>
-  <div class="reward">Trophies<span class="chip-val trophy">${ICON.trophy}${g.trophies>=0?'+':''}${g.trophies}</span></div>
-  <div class="reward road-row"><div class="grow"><div class="road-top"><b>Trophy Road</b><span>${m?fmt(save.trophies)+' / '+fmt(m.need):'Complete'}</span></div><div class="bar"><i style="width:${pct}%"></i></div></div><small class="next">${m?'Next: '+m.part.name:'All unlocked'}</small></div>
-  ${g.chest?`<div class="reward chest-row">${ICON.chest}<div class="grow"><b class="lil">Wooden Chest earned!</b><small>Parts and coins inside · unlocks in ${CHEST_MINUTES}m</small></div></div>`:r==='VICTORY'?`<div class="reward"><small>Chest slots are full. Open a chest to make room.</small></div>`:''}
+ <div class="reward-list prog">
+  ${resultRows(g,{icon:ICON},rival,save.trophies)}
  </div>
- <button class="btn green lil" data-act="continue">Continue</button></div>`}
+ <div class="row-gap">${r==='DEFEAT'&&!g.practice?'<button class="btn dark" data-act="practice">Practice</button>':''}<button class="btn green lil" data-act="continue">Continue</button></div></div>`}
+ // ── end ai ──
 
 // ───────────── SHOP ─────────────
 function shop(){const upgrade=shopTab==='upgrades';return `<div class="screen shop">
@@ -285,13 +334,65 @@ function shop(){const upgrade=shopTab==='upgrades';return `<div class="screen sh
 </div>`}
 
 // ───────────── SETTINGS ─────────────
-function settingsModal(){return `<div class="modal-bg"><section class="modal card"><div class="row-gap spread"><h2 class="lil">Settings</h2><button class="icon-btn small" data-act="settings" aria-label="Close">✕</button></div>
+// Two columns in landscape so everything fits on a 375 px-tall phone without scrolling.
+// Every option is a <select> (big native picker on iPhone, easy to tap).
+function settingsModal(){const g=getGraphics(),onOff=(k:string,on:boolean)=>`<select data-setting="${k}"><option value="on" ${on?'selected':''}>On</option><option value="off" ${on?'':'selected'}>Off</option></select>`;
+ return `<div class="modal-bg"><section class="modal card" role="dialog" aria-label="Settings"><div class="row-gap spread modal-head"><h2 class="lil">Settings</h2><button class="icon-btn" data-act="settings" aria-label="Close">✕</button></div>
+ <div class="settings-grid">
+ <div class="settings-col"><h3>Game</h3>
  <label class="setting">Battle driving<select data-setting="drive"><option value="manual" ${driving()==='manual'?'selected':''}>Manual</option><option value="auto" ${driving()==='auto'?'selected':''}>Auto (AI drives)</option></select></label>
- <label class="setting">Graphics quality<select data-setting="quality">${(['auto','low','high'] as const).map(v=>`<option value="${v}" ${save.quality===v?'selected':''}>${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
- <label class="setting">Show collision shapes (debug)<select data-setting="collision"><option value="off" ${!collisionDebug.show?'selected':''}>Off</option><option value="on" ${collisionDebug.show?'selected':''}>On</option></select></label>
- <label class="setting">Sandbox (all parts, no rewards)<select data-setting="sandbox"><option value="off" ${!sandbox?'selected':''}>Off</option><option value="on" ${sandbox?'selected':''}>On</option></select></label>
- <p class="small">${VERSION} · progress is saved on this device · no real-money purchases</p>
- <button class="btn green lil" data-act="settings">Done</button></section></div>`}
+ <label class="setting">Sandbox<small>all parts, no rewards</small>${onOff('sandbox',sandbox)}</label>
+ <label class="setting">Collision shapes<small>debug</small>${onOff('collision',collisionDebug.show)}</label>
+  <label class="setting">Hills &amp; digging<small>experimental arena · next match</small>${onOff('hills',hillsEnabled())}</label></div>
+ <div class="settings-col"><h3>Graphics</h3>
+ <label class="setting">Quality<small>${g.quality==='auto'?'adjusts to keep it smooth':'fixed'}</small><select data-setting="quality">${(['auto','low','medium','high'] as const).map(v=>`<option value="${v}" ${g.quality===v?'selected':''}>${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
+ <label class="setting">Glass effects<small>blur behind panels</small>${onOff('glass',g.glass)}</label>
+ <label class="setting">FPS counter<small>5-second average</small>${onOff('fps',g.fps)}</label></div>
+ </div>
+ <div class="settings-actions"><button class="btn dark small" data-act="howto">How to play</button><button class="btn dark small" data-act="exportSave">Export save code</button><button class="btn dark small" data-act="importSave">Import save code</button></div>
+ <textarea id="saveCode" class="save-code" readonly hidden aria-label="Your save code"></textarea>
+ <div class="modal-foot"><p class="small">${VERSION} · progress is saved on this device · no real-money purchases</p><button class="btn green lil" data-act="settings">Done</button></div></section></div>`}
+
+// ───────────── First-time guide (ui v0.1.11) ─────────────
+// Reviews of games like ours say new players aren't told how to play. So: 4 short tips, each pointing at
+// the button it talks about, shown once (save.guide), skippable, and replayable from Settings → How to play.
+// The tip never blocks the game: only its own buttons take taps.
+const GUIDE:{page:Page;target:string;title:string;body:string}[]=[
+ {page:'home',target:'[data-page=garage]',title:'Build your machine',body:'Open the Workshop to add parts from everyday stuff: sugar cubes, bottle caps, toothpicks…'},
+ {page:'garage',target:'.partgrid',title:'Drag parts on',body:'Drag a part onto your machine. It waits as a see-through ghost: nudge it with X / Y / Z, then tap ✓.'},
+ {page:'garage',target:'[data-act=test]',title:'Try it out',body:'Test drive is a free practice fight. Back home, RUMBLE! battles for coins, gems and trophies.'},
+ {page:'arena',target:'.pad.left,.ai-pill',title:'Fight!',body:'Hold ◀ ▶ to drive and TOOL to attack, or turn AUTO on and let the AI drive. Break the rival\'s core or weapons to win.'},
+];
+function coach(){document.querySelector('.coach')?.remove();const i=save.guide??0,g=GUIDE[i];if(!g||g.page!==page||settings)return;
+ if(page==='arena'&&(match?.result||match?.paused||intro))return; // lead: never over the pause card or results
+ const target=document.querySelector(g.target);const el=document.createElement('div');el.className='coach';el.setAttribute('role','dialog');
+ el.innerHTML=`<small>Tip ${i+1} of ${GUIDE.length}</small><b>${g.title}</b><p>${g.body}</p><div class="row-gap"><button class="btn dark small" data-guide="skip">Skip tips</button><button class="btn green small" data-guide="next">${i===GUIDE.length-1?'Got it!':'Next'}</button></div>`;
+ document.body.append(el);
+ // place the card next to its target (above it if there is room, else below), kept on screen
+ const r=target?.getBoundingClientRect(),cw=el.offsetWidth,ch=el.offsetHeight,W=innerWidth,H=innerHeight;
+ let x=W/2-cw/2,y=H/2-ch/2;
+ if(r&&r.width){x=Math.min(W-cw-8,Math.max(8,r.left+r.width/2-cw/2));
+  if(r.width<W*.4&&r.right+cw+16<W&&g.target==='.partgrid')x=r.right+12,y=Math.max(8,r.top);   // tall list: beside it
+  else y=r.top-ch-12>=8?r.top-ch-12:Math.min(H-ch-8,r.bottom+12);
+  target!.classList.add('coach-target')}
+ // battle: sit under the match clock instead, so the tip never covers your machine at the start line
+ if(page==='arena'){x=W/2-cw/2;y=H-ch-10} // lead: bottom-centre, between the drive pads and TOOL, never on the machines
+ el.style.left=x+'px';el.style.top=y+'px'}
+function guideStep(next:number){save.guide=next;persist();document.querySelector('.coach-target')?.classList.remove('coach-target');coach()}
+document.addEventListener('click',e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-guide]');if(!b)return;
+ guideStep(b.dataset.guide==='skip'?GUIDE_DONE:(save.guide??0)+1)});
+
+// ───────────── Save code (ui v0.1.11) ─────────────
+// No cloud save, so the player can copy their whole save as a text code and paste it back later
+// (new phone, cleared browser data). It's base64 of the save JSON (UTF-8 safe).
+const encodeSave=()=>btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(save))));
+function decodeSave(code:string):FullSave|null{try{const bin=atob(code.replace(/\s+/g,''));return upgradeSave(JSON.parse(new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0)))))}catch{return null}}
+async function exportSave(){const code=encodeSave();let copied=false;try{await navigator.clipboard.writeText(code);copied=true}catch{}
+ const box=$<HTMLTextAreaElement>('saveCode');if(box){box.value=code;box.hidden=false;box.focus();box.select()}
+ toast(copied?'Save code copied. Keep it somewhere safe!':'Copy the save code from the box')}
+function importSave(){const code=prompt('Paste your save code:');if(!code)return;const s=decodeSave(code);if(!s)return toast('That save code doesn\'t look right');
+ if(!confirm(`Load this save? (${fmt(s.trophies)} trophies, ${fmt(s.credits)} coins) It replaces the progress on this device.`))return;
+ try{localStorage.setItem(STORE,JSON.stringify(s))}catch{return toast('Could not save on this device')}location.reload()}
 
 // ───────────── Render ─────────────
 const canvas=document.createElement('canvas');canvas.setAttribute('aria-label','3D game view');
@@ -300,36 +401,59 @@ function render(){
  if(page!=='garage')editor?.reset();
  const trayScroll=document.querySelector('.partgrid')?.scrollTop||0;   // keep the parts list where you scrolled it
  const body=page==='home'?home():page==='garage'?garage():page==='shop'?shop():arena();
- app.innerHTML=body+(settings&&page!=='garage'?settingsModal():'')+`<div class="rotate-cover"><div>${ICON.rotate}<b class="lil">Turn your phone sideways</b><span>Crafty Rumble plays in landscape</span></div></div>`;
+ // ── ai: progression sheet (chest / loot / missions / daily / road) on top of home ──
+ if(save.pendingChest&&page==='home'&&!sheet)sheet={kind:'loot'};
+ const prog=page==='home'?sheetHTML(sheet,{save,icon:ICON,commanders:COMMANDERS,buildParts:blueprint().map(c=>c.id),now:Date.now()}):'';
+ // ── end ai ──
+ app.innerHTML=body+prog+(settings&&page!=='garage'?settingsModal():'')+`<div class="rotate-cover"><div>${ICON.rotate}<b class="lil">Turn your phone sideways</b><span>Crafty Rumble plays in landscape</span></div></div>`;
  const tray=document.querySelector('.partgrid');if(tray)tray.scrollTop=trayScroll;
  const mount=$('canvasMount');if(mount){if(webGLError)mount.innerHTML=`<div class="notice">${text(webGLError)}</div>`;else mount.append(canvas)}
- if(view){view.quality=save.quality;if(page==='arena'&&match)view.setMode('arena');else{view.setMode('workshop');view.setBlueprint(blueprint())}}
+ if(view){if(page==='arena'&&match)view.setMode('arena');else{view.setMode(page==='home'?'home':'workshop');view.setBlueprint(blueprint())}} // ── env: Home = backyard diorama ──
  if(match&&page==='arena')hud();
+ if(intro)intro.key='';   // the intro layer was just redrawn empty: refill it next frame
+ frameInsets();coach();
 }
 function setCells(cells:Cell[]){if(sandbox)sandboxCells=cells;else{save.blueprints[save.build]=cells;persist()}view?.setBlueprint(cells);editor?.reset()}
 function setEdit(mode:EditorMode){editMode=mode;editor?.reset();render()}
 
 // ───────────── Actions ─────────────
 function buy(id:PartId){const p=BY_ID[id];if(!p||!available(id)||save.credits<p.price)return;save.credits-=p.price;save.inventory[id]=owned(id)+1;persist();toast(p.name+' purchased');render()}
-function upgrade(id:PartId){const p=BY_ID[id],lv=save.levels[id]||1,cost=Math.max(20,p.price)*lv;if(owned(id)&&available(id)&&lv<10&&save.credits>=cost){save.credits-=cost;save.levels[id]=lv+1;persist();render();toast(p.name+' upgraded to LV '+(lv+1))}}
-function start(test=false){editor?.reset();if(!readyPhysics||!view)return toast('Physics or graphics are not available');const err=ready(blueprint());if(err)return toast(err);
- held.clear();testDrive=test;lastRewards=null;setAISalt(Date.now()%100000);koShown=false;dmgSeen=new WeakSet();dmgBucket={};match=new Match(blueprint(),save.levels,rank(save.xp));match.auto=driving()==='auto';rewarded=false;view.setMatch(match);page='arena';render()}
-function leave(to:Page='home'){if(match){view?.setMatch(null);match=null}testDrive=false;page=to}
-// Chests: tap to start unlocking (one at a time), tap again when ready to open
-function chest(i:number){const c=save.chests[i];if(!c)return;const now=Date.now();
- if(c.readyAt&&c.readyAt<=now){ // open it
-  const coins=30+Math.floor(Math.random()*51),pool=PARTS.filter(p=>p.id!=='core'&&available(p.id)),got:string[]=[];
-  for(let n=0;n<1+Math.floor(Math.random()*2);n++){const p=pool[Math.floor(Math.random()*pool.length)];save.inventory[p.id]=owned(p.id)+1;got.push(p.name)}
-  save.credits+=coins;save.chests.splice(i,1);persist();toast(`Chest opened: +${coins} coins, ${got.join(' + ')}`);render();return}
- if(c.readyAt)return toast('Still unlocking…');
- if(save.chests.some(k=>k.readyAt&&k.readyAt>now))return toast('Another chest is already unlocking');
- c.readyAt=now+CHEST_MINUTES*60000;persist();toast(`Unlocking · ready in ${CHEST_MINUTES} minutes`);render()}
-// Hand out match rewards once
+function upgrade(id:PartId){const p=BY_ID[id],lv=save.levels[id]||1,cost=Math.max(20,p.price)*lv;if(owned(id)&&available(id)&&lv<10&&save.credits>=cost){save.credits-=cost;save.levels[id]=lv+1;addMission(save,'upgrade',1,new Date());persist();render();toast(p.name+' upgraded to LV '+(lv+1))}}
+function start(test=false,practiceRun=false){editor?.reset();if(!readyPhysics||!view)return toast('Physics or graphics are not available');const err=ready(blueprint());if(err)return toast(err);
+ held.clear();testDrive=test;lastRewards=null;setAISalt(Date.now()%100000);koShown=false;dmgSeen=new WeakSet();dmgBucket={};// ── ai: pick a named rival from the roster by TROPHIES (sandbox: any rival; test drive: the classic starter) ──
+ // Practice: an easy rival at LV 1 for a small, sure coin payout (no trophies at stake).
+ rival=null;practice=practiceRun&&!sandbox&&!test;
+ if(test)match=new Match(blueprint(),save.levels,1);
+ else{const seed=save.battles+Date.now()%997,me={cells:blueprint(),levels:save.levels};
+  // real battles: matchmaking by POWER (±15%) inside your trophy band; sandbox: any rival; practice: an easy one
+  rival=sandbox?setupRival(RIVALS[Math.floor(Math.random()*RIVALS.length)],save.trophies,me):practice?setupRival(practiceRival(save.trophies,seed),save.trophies,me,true):matchRival(save.trophies,seed,save.recentRivals,save.lossStreak,me);
+  rival.playerPower=machinePower(me.cells,me.levels);
+  match=new Match(blueprint(),save.levels,1,rival.cells,rival.levels);setStyle(match.enemy,rival.style)}
+ // ── end ai ──
+ match.auto=driving()==='auto';rewarded=false;view.setMatch(match);intro={start:performance.now(),test,key:''};page='arena';render()}
+function leave(to:Page='home'){intro=null;if(match){view?.setMatch(null);match=null}testDrive=false;page=to}
+// ── ai: chests, missions, deals and match rewards (rules in src/progression.ts) ──
+const COMMANDER_IDS=COMMANDERS.map(c=>c.id);
+const seedNow=()=>(Date.now()^Math.floor(Math.random()*1e9))|0;
+/** Taps on progression buttons (data-prog). */
+function progAction(act:string,arg=''){const i=Number(arg);
+ switch(act){
+  case'close':sheet=null;break;
+  case'daily':case'missions':case'road':ensureDaily(save,new Date());sheet={kind:act};break;
+  case'chest':sheet={kind:'chest',i};break;
+  case'open':{const o=openChest(save,i,seedNow(),COMMANDER_IDS,blueprint().map(c=>c.id));if(o.error){toast(o.error);break}sheet={kind:'loot'};break}
+  case'reroll':if(!rerollChest(save,seedNow(),COMMANDER_IDS,blueprint().map(c=>c.id)))toast('Can\'t reroll');break;
+  case'collect':{const l=collectChest(save);sheet=null;if(l)toast(`+${l.coins} coins${Object.keys(l.parts).length?' and new parts':''} added`);break}
+  case'claim':{const m=claimMission(save,i);if(m)toast(`+${m.coins} coins +${m.gems} gems`);break}
+  case'bonus':if(claimMissionBonus(save))toast('All missions done! +5 gems');break;
+  case'deal':{const d=dealsFor(dayKey(new Date()),save.trophies,save.levels,blueprint().map(c=>c.id)).find(x=>x.id===arg);if(!d)break;const err=buyDeal(save,d,new Date());toast(err||`Bought: ${d.label}`);break}
+ }
+ persist();render()}
+/** Measure the battle and hand out its rewards once (not in Sandbox or Test drive). */
 function payout(){if(!match?.result||rewarded)return;rewarded=true;if(sandbox||testDrive)return;
- const r=match.result,base=reward(r),tro=Math.max(-save.trophies,TROPHIES[r]),chestWon=r==='VICTORY'&&save.chests.length<CHEST_SLOTS;
- save.credits+=base.credits;save.xp+=base.xp;save.gems+=GEMS[r];save.trophies+=tro;if(chestWon)save.chests.push({kind:'wood',readyAt:null});
- if(r==='VICTORY')save.wins++;else if(r==='DEFEAT')save.losses++;
- lastRewards={coins:base.credits,gems:GEMS[r],trophies:tro,chest:chestWon};persist()}
+ const e=match.enemy,damage=e.parts.reduce((a,p)=>a+Math.max(0,p.max-p.hp),0),partsBroken=e.parts.filter(p=>!p.active).length;
+ lastRewards=applyMatch(save,{result:match.result,damage,partsBroken,ko:e.core.hp<=0,rivalId:rival?.rival.id,practice},new Date());persist()}
+// ── end ai ──
 function pct(el:string,val:number){const node=$(el);if(node)node.style.width=Math.max(0,Math.min(100,val))+'%'}
 function hud(){if(!match)return;const p=match.player,e=match.enemy,t=Math.ceil(match.time),time=$('time');if(!time)return;
  time.textContent=Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
@@ -339,11 +463,12 @@ function hud(){if(!match)return;const p=match.player,e=match.enemy,t=Math.ceil(m
   $(k+'Core')!.textContent=Math.round(core)+'%';$(k+'CoreChip')?.classList.toggle('low',core<35);
   pct(k+'Energy',100*r.energy/r.maxEnergy)}}
 
-app.addEventListener('click',e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('button');if(!b||b.disabled)return;const d=b.dataset;
+app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTMLElement>('[data-upcard]');if(uc){upCard=uc.dataset.upcard as PartId;render();return}
+ const b=(e.target as HTMLElement).closest<HTMLButtonElement>('button');if(!b||b.disabled)return;const d=b.dataset;
  if(d.nudge){const [axis,step]=d.nudge.split(','),n=Number(step);editor?.nudge(axis==='x'?n:0,axis==='y'?n:0,axis==='z'?n:0);return}
  if(d.act==='ghostPlace'){editor?.confirm();syncGhostPanel();return}
  if(d.act==='ghostCancel'){editor?.clearPending();return}
- if(d.page){if(page==='arena')leave(d.page as Page);if(page==='garage')editor?.reset();settings=false;page=d.page as Page;render();return}
+ if(d.page){upCard=null;if(page==='arena')leave(d.page as Page);if(page==='garage')editor?.reset();settings=false;page=d.page as Page;render();return}
  if(d.buy)return buy(d.buy as PartId);
  if(d.upgrade)return upgrade(d.upgrade as PartId);
  if(d.select){selection=d.select as PartId;if(!available(selection))toast(`Unlocks at ${fmt(TROPHY_NEED[BY_ID[selection].unlock]??0)} trophies`);setEdit(save.build==='Fixed'?'replace':'place');return}
@@ -351,29 +476,37 @@ app.addEventListener('click',e=>{const b=(e.target as HTMLElement).closest<HTMLB
  if(d.side){sideTab=d.side as typeof sideTab;render();return}
  if(d.shop){shopTab=d.shop as typeof shopTab;render();return}
  if(d.commander){save.commander=d.commander as CommanderId;persist();render();toast(commander().name+' is your commander');return}
- if(d.chest)return chest(Number(d.chest));
+ if(d.prog)return progAction(d.prog,d.arg);   // ── ai: chests / missions / daily / road ──
  if(d.edit){setEdit(d.edit as EditorMode);return}
  if(d.build){save.build=d.build as Save['build'];if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);editMode=save.build==='Fixed'?'replace':'place';editor?.reset();persist();render();return}
  if(d.mode){save.mode.landscape=d.mode as 'auto'|'manual';if(match){match.auto=driving()==='auto';match.input={drive:0,tool:false,boost:false}}held.clear();persist();render();return}
  switch(d.act){
   case'settings':settings=!settings;if(match){match.paused=settings;match.input={drive:0,tool:false,boost:false}}render();break;
+  case'howto':settings=false;if(match)match.paused=false;save.guide=0;persist();if(page==='arena')leave('home');page='home';render();break;
+  case'exportSave':exportSave();break;
+  case'importSave':importSave();break;
+  case'reload':location.reload();break;
+  case'closeUp':upCard=null;render();break;
   case'soon':toast((d.soon||'This')+' coming soon');break;
   case'commander':page='garage';sideTab='commander';render();break;
-  case'road':{const m=nextMilestone();toast(m?`${fmt(m.need-save.trophies)} more trophies to unlock ${m.part.name}`:'Trophy Road complete! More soon');break}
   case'rotate':if(view)view.yaw+=Math.PI/4;editor?.hideGhost();break;
   case'homeView':if(view){view.yaw=.75;view.pitch=.46;view.zoom=1}editor?.hideGhost();break;
   case'resetBlueprint':setCells(copyCells(STARTER));render();break;
   case'clear':setCells([{id:'core',x:0,y:0,z:0}]);render();break;
   case'start':start();break;
   case'test':start(true);break;
-  case'continue':leave('home');render();break;
+  case'practice':leave('home');start(false,true);break;   // ── ai: practice battle (home + results) ──
+  case'continue':leave('home');if(save.pendingChest)sheet={kind:'loot'};render();break;
   case'quit':leave('home');render();break;
   case'pause':if(match&&!match.result){match.paused=!match.paused;match.input={drive:0,tool:false,boost:false};held.clear();render()}break;
  }});
 app.addEventListener('change',e=>{const a=e.target as HTMLSelectElement,k=a.dataset.setting;
  if(k==='drive'){save.mode.landscape=a.value as 'auto'|'manual';if(match)match.auto=driving()==='auto'}
- else if(k==='quality')save.quality=a.value as Save['quality'];
+ else if(k==='quality')setGraphics({quality:a.value as QualitySetting});
+ else if(k==='glass')setGraphics({glass:a.value==='on'});
+ else if(k==='fps')setGraphics({fps:a.value==='on'});
  else if(k==='collision'){collisionDebug.show=a.value==='on';try{localStorage.setItem('crafty-rumble-debug-colliders',a.value)}catch{}}
+ else if(k==='hills')setHillsEnabled(a.value==='on'); // ── env: used from the next match ──
  else if(k==='sandbox'){sandbox=a.value==='on';if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);editor?.reset()}
  persist();render()});
 
@@ -400,7 +533,8 @@ window.addEventListener('pointercancel',e=>{if(paletteDrag&&e.pointerId===palett
 // ───────────── Battle input (buttons + keyboard) ─────────────
 const held=new Set<string>();
 function command(){if(!match)return;match.input={drive:Number(held.has('forward'))-Number(held.has('reverse')),tool:held.has('tool'),boost:held.has('boost')}}
-app.addEventListener('pointerdown',e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-hold]');if(!b)return;e.preventDefault();b.setPointerCapture(e.pointerId);held.add(b.dataset.hold!);b.classList.add('held');command()});
+app.addEventListener('pointerdown',e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-hold]');if(!b)return;e.preventDefault();
+ if(b.dataset.hold==='boost'&&match&&match.player.energy/match.player.maxEnergy<BOOST_MIN){b.classList.remove('nope');void b.offsetWidth;b.classList.add('nope');toast('Boost not ready: battery too low');return}b.setPointerCapture(e.pointerId);held.add(b.dataset.hold!);b.classList.add('held');command()});
 for(const ev of ['pointerup','pointercancel','lostpointercapture'])app.addEventListener(ev,e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-hold]');if(b){held.delete(b.dataset.hold!);b.classList.remove('held');command()}});
 const kmap:Record<string,string>={a:'reverse',arrowleft:'reverse',d:'forward',arrowright:'forward',' ':'tool',shift:'boost'};
 addEventListener('keydown',e=>{if(page==='garage'&&editor?.pending&&!settings){const k=e.key,n:Record<string,[number,number,number]>={ArrowLeft:[-1,0,0],ArrowRight:[1,0,0],ArrowUp:[0,1,0],ArrowDown:[0,-1,0],q:[0,0,-1],e:[0,0,1],Q:[0,0,-1],E:[0,0,1]};
@@ -415,6 +549,35 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&match&&!ma
 // Refresh chest timers on the home screen once a minute
 setInterval(()=>{if(page==='home'&&!settings&&!paletteDrag)render()},60000);
 
+// ───────────── Battle intro (ui v0.1.11) ─────────────
+// Before control starts: "Finding opponent…" → both machines with name + POWER → 3 · 2 · 1 · RUMBLE!
+// The match doesn't tick until it ends (≈3.7 s; a test drive only gets the countdown). Tap to skip.
+let intro:{start:number;test:boolean;key:string}|null=null;
+const INTRO={find:.7,vs:2.1,count:.4,end:3.7};
+// QA only: ?debug&introScale=8 plays the intro 8× slower so screenshots can catch each step
+const INTRO_SCALE=/[?&]debug\b/.test(location.search)?Number(new URLSearchParams(location.search).get('introScale'))||1:1;
+// POWER number: the ai agent's machinePower() (src/rivals.ts), the same number matchmaking uses.
+function introCard(side:'you'|'rival'){const you=side==='you',m=match!;
+ const name=you?'Your machine':rival?.rival.name||'Rival bot',col=you?'':rival?.rival.color||'';
+ const power=you?machinePower(blueprint(),save.levels):rival?.power??machinePower(m.enemy.parts.map(p=>p.cell),{});
+ const style=!you&&rival?`<small class="intro-style">${text(rival.style.label)}</small>`:'';
+ return `<div class="intro-card ${side}"><div class="avatar ${you?'':'rival-av'}" ${col?`style="background:${col}"`:''}>${you?'YOU':rival?text(rival.rival.name.slice(0,3).toUpperCase()):'BOT'}</div><div><b>${text(name)}</b>${style}<span class="power">⚡ POWER <em>${fmt(power)}</em></span></div></div>`}
+// lead (v0.1.11): today's weather for this battle, from the sky agent's Atmosphere
+function weatherChip(){const p=view?.atmosphere?.weather.preset;return p?`<div class="intro-weather">${p.icon} ${text(p.label)}</div>`:''}
+function updateIntro(now:number,dt:number){if(!intro||!match)return;if(match.paused){intro.start+=dt*1000;return}
+ let t=(now-intro.start)/1000/INTRO_SCALE;if(intro.test)t+=INTRO.vs;   // test drive: countdown only
+ const el=$('intro');if(t>=INTRO.end||!el){intro=null;el?.remove();coach();return}
+ let key:string,html:string;
+ if(t<INTRO.find){key='find';html=`<div class="intro-find"><i class="spinner"></i>Finding opponent…</div>`}
+ else if(t<INTRO.vs){key='vs';html=`<div class="intro-find found">Opponent found!</div><div class="intro-vs">${introCard('you')}<b class="vs lil">VS</b>${introCard('rival')}</div>${weatherChip()}<small class="intro-skip">tap to skip</small>`}
+ else{const n=Math.floor((t-INTRO.vs)/INTRO.count);key='c'+n;html=`<div class="count lil ${n>=3?'go':''}">${n>=3?'RUMBLE!':3-n}</div>`}
+ if(key!==intro.key){intro.key=key;el.innerHTML=html}}
+app.addEventListener('click',e=>{if(intro&&(e.target as HTMLElement).closest('#intro')){intro.test=false;intro.start=performance.now()-(INTRO.vs+3*INTRO.count)*1000*INTRO_SCALE}});
+// The boost button's ring shows battery energy; boosting needs some left ("Boost not ready" otherwise).
+const BOOST_MIN=.15;
+function boostRing(){const b=$('boostBtn');if(!b||!match)return;const e=match.player.energy/match.player.maxEnergy;
+ b.style.setProperty('--e',e.toFixed(3));b.classList.toggle('empty',e<BOOST_MIN)}
+
 // ───────────── Finish moment ─────────────
 // When a fight is decided, the world keeps moving for FINISH_SHOW seconds (the broken weapon falls,
 // machines roll to a stop) under a big banner, so you SEE why it ended before the results card.
@@ -428,15 +591,33 @@ function ko(){const scr=document.querySelector('.arena');if(!scr||!match)return;
 // Filled balls = the + ends (with letters), hollow = the − ends. Tap one to look straight along that axis.
 let viewGoal:{yaw:number,pitch:number}|null=null;
 const GIZMO_VIEWS:Record<string,{yaw?:number,pitch:number}>={'x':{yaw:0,pitch:.02},'-x':{yaw:Math.PI,pitch:.02},'z':{yaw:Math.PI/2,pitch:.02},'-z':{yaw:-Math.PI/2,pitch:.02},'y':{pitch:1.35},'-y':{pitch:-.3}};
+// ── ui: the gizmo SVG is built once per screen, then only its coordinates are updated while you orbit
+// (before, the whole SVG was rebuilt from a string every frame while the camera moved). Scratch vectors
+// below are reused, so drawing it makes no garbage.
 let gizmoKey='';
-function drawGizmo(){const el=$('gizmo');if(!el||!view)return;const key=view.yaw.toFixed(3)+view.pitch.toFixed(3)+el.childElementCount;if(key===gizmoKey&&el.childElementCount)return;gizmoKey=key;const cam=view.camera,q=cam.quaternion.clone().invert(),R=30,c=38;
- const axes=[['x',0xe5493f,new Vector3(1,0,0)],['y',0x6bbf3a,new Vector3(0,1,0)],['z',0x3d7fe0,new Vector3(0,0,1)]] as const;
- const items:{k:string,x:number,y:number,d:number,col:string,pos:boolean}[]=[];
- for(const [k,col,v] of axes)for(const sgn of [1,-1]){const s=v.clone().multiplyScalar(sgn).applyQuaternion(q);items.push({k:(sgn<0?'-':'')+k,x:c+s.x*R,y:c-s.y*R,d:s.z,col:'#'+col.toString(16).padStart(6,'0'),pos:sgn>0})}
- items.sort((a,b)=>a.d-b.d); // far ends first, so near ones draw on top
- el.innerHTML=`<svg viewBox="0 0 76 76" width="76" height="76"><circle cx="38" cy="38" r="36" class="gz-bg"/>${items.filter(i=>i.pos).map(i=>`<line x1="${c}" y1="${c}" x2="${i.x.toFixed(1)}" y2="${i.y.toFixed(1)}" stroke="${i.col}" stroke-width="2.5"/>`).join('')}
- ${items.map(i=>i.pos?`<g class="gz-ball" data-axis="${i.k}"><circle cx="${i.x.toFixed(1)}" cy="${i.y.toFixed(1)}" r="8.5" fill="${i.col}"/><text x="${i.x.toFixed(1)}" y="${(i.y+3.6).toFixed(1)}">${i.k.toUpperCase()}</text></g>`
-  :`<g class="gz-ball" data-axis="${i.k}"><circle cx="${i.x.toFixed(1)}" cy="${i.y.toFixed(1)}" r="6.5" fill="rgba(15,24,48,.6)" stroke="${i.col}" stroke-width="2"/></g>`).join('')}</svg>`}
+const GZ_AXES=[['x',0xe5493f,new Vector3(1,0,0)],['y',0x6bbf3a,new Vector3(0,1,0)],['z',0x3d7fe0,new Vector3(0,0,1)]] as const;
+const gzQ=new Quaternion(),gzV=new Vector3();
+interface GzItem{k:string;pos:boolean;g:SVGGElement;c:SVGCircleElement;t:SVGTextElement|null;line:SVGLineElement|null;d:number}
+let gzItems:GzItem[]=[],gzSvg:SVGSVGElement|null=null;
+function buildGizmo(el:HTMLElement){const NS='http://www.w3.org/2000/svg',mk=<K extends keyof SVGElementTagNameMap>(tag:K,attrs:Record<string,string|number>)=>{const n=document.createElementNS(NS,tag);for(const k in attrs)n.setAttribute(k,String(attrs[k]));return n};
+ gzSvg=mk('svg',{viewBox:'0 0 76 76',width:76,height:76});gzSvg.append(mk('circle',{cx:38,cy:38,r:36,class:'gz-bg'}));
+ const lines=mk('g',{}),balls=mk('g',{});gzSvg.append(lines,balls);gzItems=[];
+ for(const [k,col] of GZ_AXES)for(const pos of [true,false]){const hex='#'+col.toString(16).padStart(6,'0'),g=mk('g',{class:'gz-ball','data-axis':(pos?'':'-')+k});
+  const c=pos?mk('circle',{r:8.5,fill:hex}):mk('circle',{r:6.5,fill:'rgba(15,24,48,.6)',stroke:hex,'stroke-width':2});g.append(c);
+  let t:SVGTextElement|null=null;if(pos){t=mk('text',{});t.textContent=k.toUpperCase();g.append(t)}
+  const line=pos?mk('line',{x1:38,y1:38,stroke:hex,'stroke-width':2.5}):null;if(line)lines.append(line);
+  balls.append(g);gzItems.push({k,pos,g,c,t,line,d:0})}
+ el.replaceChildren(gzSvg)}
+function drawGizmo(){const el=$('gizmo');if(!el||!view)return;if(!gzSvg||!el.contains(gzSvg)){buildGizmo(el);gizmoKey=''}
+ const key=view.yaw.toFixed(3)+view.pitch.toFixed(3);if(key===gizmoKey)return;gizmoKey=key;
+ gzQ.copy(view.camera.quaternion).invert();const R=30,c=38;
+ for(const it of gzItems){const [,,v]=GZ_AXES.find(a=>a[0]===it.k)!;gzV.copy(v).multiplyScalar(it.pos?1:-1).applyQuaternion(gzQ);
+  const x=(c+gzV.x*R).toFixed(1),y=(c-gzV.y*R).toFixed(1);it.d=gzV.z;
+  it.c.setAttribute('cx',x);it.c.setAttribute('cy',y);if(it.t){it.t.setAttribute('x',x);it.t.setAttribute('y',(c-gzV.y*R+3.6).toFixed(1))}
+  if(it.line){it.line.setAttribute('x2',x);it.line.setAttribute('y2',y)}}
+ // far ends first, so near ones draw on top (re-append only moves existing nodes)
+ const parent=gzItems[0].g.parentNode!;for(const it of [...gzItems].sort((a,b)=>a.d-b.d))parent.appendChild(it.g)}
+// ── end ui ──
 app.addEventListener('pointerup',e=>{const g=(e.target as Element).closest?.('.gz-ball') as SVGGElement|null;if(!g||!view)return;const v=GIZMO_VIEWS[g.dataset.axis||''];if(!v)return;
  // turn the short way round to the new yaw
  let yaw=v.yaw??view.yaw;while(yaw-view.yaw>Math.PI)yaw-=Math.PI*2;while(view.yaw-yaw>Math.PI)yaw+=Math.PI*2;viewGoal={yaw,pitch:v.pitch}});
@@ -453,18 +634,22 @@ function damageNumbers(){if(!match||!view)return;const layer=$('dmg');if(!layer)
   else dmgBucket[h.who]={sum:h.amount,x:h.x,y:h.y,z:h.z,clash:h.clash,start:match.elapsed}}
  const w=layer.clientWidth,hgt=layer.clientHeight;
  for(const who of ['player','enemy'] as const){const b=dmgBucket[who];if(!b||(match.elapsed-b.start<.25&&!match.result))continue;delete dmgBucket[who];
-  if(b.sum<1)continue;const v=new Vector3(b.x,b.y+.35,b.z).project(view.camera),el=document.createElement('span');
+  if(b.sum<1)continue;const v=dmgV.set(b.x,b.y+.35,b.z).project(view.camera),el=document.createElement('span');
   el.className=`dmg ${who==='player'?'dmg-you':'dmg-rival'}${b.clash?' dmg-clash':''}${b.sum>=10?' dmg-big':''}`;el.textContent=b.clash?`clink -${Math.round(b.sum)}`:`-${Math.round(b.sum)}`;
-  el.style.left=`${((v.x+1)/2*w+(Math.random()-.5)*18).toFixed(0)}px`;el.style.top=`${((1-v.y)/2*hgt).toFixed(0)}px`;layer.appendChild(el);setTimeout(()=>el.remove(),950)}}
+  el.style.left=`${((v.x+1)/2*w+(Math.random()-.5)*18).toFixed(0)}px`;el.style.top=`${((1-v.y)/2*hgt).toFixed(0)}px`;el.addEventListener('animationend',()=>el.remove(),{once:true});layer.appendChild(el);setTimeout(()=>el.remove(),1200)}}
+const dmgV=new Vector3(); // scratch vector reused for every damage number (ui)
 
 // ───────────── Game loop ─────────────
 let accum=0,last=performance.now(),lastHud=0;
-function loop(now:number){const dt=Math.min(.12,(now-last)/1000);last=now;
- if(match&&page==='arena'){accum+=dt;let steps=0;while(accum>=STEP&&steps<7){match.tick(STEP);accum-=STEP;steps++}
+function loop(now:number){const dt=Math.min(.12,(now-last)/1000);last=now;perfFrame(now);
+ if(match&&page==='arena'&&intro){updateIntro(now,dt);accum=0}
+ else if(match&&page==='arena'){accum+=dt;let steps=0;while(accum>=STEP&&steps<7){match.tick(STEP);accum-=STEP;steps++}
   if(match.result&&!koShown){koShown=true;ko()}
   if(match.result&&!rewarded&&match.finish>=FINISH_SHOW){payout();render()}
-  damageNumbers();if(now-lastHud>120){hud();lastHud=now}}
+  damageNumbers();if(now-lastHud>120){hud();boostRing();lastHud=now}}
  if(page==='garage'){easeView(dt);if(view&&canvas.isConnected)view.render(now);drawGizmo()}else if(view&&canvas.isConnected)view.render(now);requestAnimationFrame(loop)}
+// FPS badge: the 5-second average, plus the preset letter while Auto is choosing (e.g. "57 FPS · M")
+onFps((avg,q)=>{fps=Math.round(avg);const el=$('fps');if(el)el.textContent=`${fps} FPS${getGraphics().quality==='auto'?' · '+q.level[0].toUpperCase():''}`});
 async function init(){
  try{view=new View(canvas);
   editor=new WorkshopEditor(canvas,view.camera,view.workshop,{cells:blueprint,mode:()=>editMode,part:()=>selection,fixed:()=>save.build==='Fixed',
@@ -474,13 +659,26 @@ async function init(){
    pendingChanged:()=>syncGhostPanel(),
    why:id=>!available(id)?`${BY_ID[id].name} is locked: reach ${fmt(TROPHY_NEED[BY_ID[id].unlock]??0)} 🏆 on the Trophy Road.`:`You have no ${BY_ID[id].name} left. Buy one in the Shop (${fmt(BY_ID[id].price)} 🪙).`,
    zoom:factor=>{if(view)view.zoom=Math.max(.45,Math.min(2.3,view.zoom*factor))},active:()=>page==='garage'&&!settings});
-  view.onFPS=n=>{fps=n;const el=$('fps');if(el)el.textContent=n+' FPS'};view.setBlueprint(blueprint())}
+  view.setBlueprint(blueprint());
+  // ── ui: QA hook — open the game with ?debug to read draw calls etc. from the console (window.__cr.view.renderer.info)
+  if(/[?&]debug\b/.test(location.search))(window as unknown as {__cr:unknown}).__cr={view,averageFps};
+  // ── end ui ──
+ }
  catch(e){webGLError='WebGL could not start on this device. Try Safari or Chrome with hardware acceleration.';console.error(e)}
  render();
- try{await R.init();readyPhysics=!!view;render()}catch(e){toast('Physics could not load');console.error(e)}
+ try{await R.init();readyPhysics=!!view;render()}catch(e){physicsFailed=true;render();toast('Physics could not load. Tap Reload to try again.');console.error(e)}
  requestAnimationFrame(loop)}
 init();
 if(import.meta.env.PROD&&import.meta.env.MODE!=='inline'&&location.protocol.startsWith('http')){
  // the manifest + icons are linked in index.html (iPhone reads the apple-touch-icon when you Add to Home Screen)
- if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+ // ── ui: clean updates. sw.js activates a new version at once; when it takes over this page we offer a reload,
+ // so nobody keeps playing (or gets stuck on) an old build. The first install doesn't count as an update.
+ if('serviceWorker'in navigator){const hadController=!!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('./sw.js').then(reg=>{
+   // check for a new build whenever the app comes back to the front (home-screen apps stay open for days)
+   document.addEventListener('visibilitychange',()=>{if(!document.hidden)reg.update().catch(()=>{})})}).catch(()=>{});
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!hadController||document.querySelector('.update-toast'))return;
+   const b=document.createElement('button');b.className='update-toast';b.innerHTML='<b>New version available</b><span>Tap to reload</span>';
+   b.addEventListener('click',()=>location.reload());document.body.append(b)})}
+ // ── end ui ──
 }
