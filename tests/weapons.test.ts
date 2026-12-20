@@ -30,7 +30,8 @@ for (const id of [...NEW, 'ram', 'drill', 'saw'] as PartId[]) {
 assert.equal(PARTS.filter((p) => p.category === 'Tool').length, 11, 'three old + eight new weapons');
 // not all equal: damage per second spans a wide range on purpose
 const dps = NEW.map((id) => partStats(id).dps);
-assert(Math.max(...dps) / Math.min(...dps) > 3, 'weapons are deliberately different, not equal');
+// (lead v0.1.12: the flipper's direct hit went up, so the spread is a bit narrower than the original 3×)
+assert(Math.max(...dps) / Math.min(...dps) > 2.5, 'weapons are deliberately different, not equal');
 
 // ── the original three are untouched (approved v0.1.7 rules) ──
 assert.equal(partStats('ram').dps, 8);

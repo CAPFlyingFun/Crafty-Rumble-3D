@@ -609,6 +609,8 @@ export class Match {
   reason = "";
   /** Did each machine start the match with at least one weapon? (for the weapon rule) */
   armedAtStart = new Map<Rover, boolean>();
+  /** lead (v0.1.12): whether each machine started with a battery (only those can suffer a power cut). */
+  batteryAtStart = new Map<Rover, boolean>();
   lastHit = 0;
   input: Input = { drive: 0, tool: false, boost: false };
   auto = true;
@@ -689,6 +691,7 @@ export class Match {
     this.buildBonds(this.player);
     this.armedAtStart.set(this.player, this.weapons(this.player) > 0);
     this.armedAtStart.set(this.enemy, this.weapons(this.enemy) > 0);
+    for (const r of [this.player, this.enemy]) this.batteryAtStart.set(r, r.active.some((x) => isBattery(x.cell.id)));
     this.buildBonds(this.enemy);
     this.scene.add(this.player.root, this.enemy.root);
     this.player.sync();
@@ -1384,21 +1387,24 @@ export class Match {
           : "Core destroyed";
       return;
     }
-    const pw = this.weapons(p),
-      ew = this.weapons(e),
+    // lead (v0.1.12): a weapon with no battery left can't run, so it no longer counts ("power cut").
+    // Before, a machine whose battery was knocked off sat dead until time-up.
+    const powered = (r: Rover) => !this.batteryAtStart.get(r) || r.active.some((x) => isBattery(x.cell.id)),
+      pw = powered(p) ? this.weapons(p) : 0,
+      ew = powered(e) ? this.weapons(e) : 0,
       lostAll =
         (this.armedAtStart.get(p) && pw === 0) ||
         (this.armedAtStart.get(e) && ew === 0);
     if (lostAll) {
       if (pw === 0 && ew === 0) {
         this.result = "DRAW";
-        this.reason = "Both machines lost their weapons";
+        this.reason = "Both machines lost their weapons or power";
       } else if (pw > 0) {
         this.result = "VICTORY";
-        this.reason = "Rival has no weapons left";
+        this.reason = this.weapons(e) > 0 ? "Rival's battery knocked out" : "Rival has no weapons left";
       } else {
         this.result = "DEFEAT";
-        this.reason = "Your machine has no weapons left";
+        this.reason = this.weapons(p) > 0 ? "Your battery was knocked out" : "Your machine has no weapons left";
       }
       return;
     }

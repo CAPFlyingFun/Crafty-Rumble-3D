@@ -272,7 +272,7 @@ export const POWER_PER_DPS = 15;
  * armor piercing, launches, beams). Measured against the starter ram in scripts/ai-probe.ts; without it the
  * matchmaker thought fork/flipper rivals were weak and fed them to new players.
  */
-const WEAPON_EDGE: Partial<Record<PartId, number>> = { pencil: 2.5, fork: 4, whisk: 1.7, stapler: 2.6, flipper: 2.5, bander: 1.8, magnifier: 1.6 };
+const WEAPON_EDGE: Partial<Record<PartId, number>> = { pencil: 2.5, fork: 4, whisk: 1.7, stapler: 2.6, flipper: 3, bander: 1.8, magnifier: 1.6 };
 export function machinePower(cells: Cell[], levels: Partial<Record<PartId, number>> = {}) {
   let p = 0;
   for (const c of cells) {

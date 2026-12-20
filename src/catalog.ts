@@ -191,9 +191,9 @@ export const PARTS: Part[] = [
     'Sticky! Each hit gums up the rival for 2 s: slower wheels, weaker pushes and a slower weapon. Low damage.', {
     atk: 7, hitsPerSec: 2, energyPerHit: 0.25, // lead v0.1.11: was 4 (too weak alone)
   }),
-  p('flipper', 'Spring flipper', 'Tool', 34, 0.6, 82, 3, 0x7fbf5a,
+  p('flipper', 'Spring flipper', 'Tool', 28, 0.6, 82, 3, 0x7fbf5a,
     'A spatula on a spring: FLINGS the rival into the air; it slams down on its own parts. Little direct damage.', {
-    atk: 9, hitsPerSec: 0.45, energyPerHit: 1.6, // lead v0.1.11: was 6 / 0.25 (fights ran to time-up)
+    atk: 11, hitsPerSec: 0.5, energyPerHit: 1.2, // lead v0.1.12: was 6 / 0.25 / 3 energy and 34 HP (fights ran to time-up)
   }),
   p('bander', 'Rubber-band shooter', 'Tool', 34, 0.3, 88, 3, 0xe0604a,
     'Shoots rubber bands from range. Hits before they reach you, but drinks energy and is flimsy.', {
