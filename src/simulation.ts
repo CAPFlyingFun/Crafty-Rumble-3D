@@ -649,6 +649,9 @@ export class Match {
     levels: Partial<Record<PartId, number>>,
     enemyTier = 1,
     rivalCells?: Cell[],
+    // ── ai: rival roster (src/rivals.ts) passes the rival's own part levels ──
+    rivalLevelsIn?: Partial<Record<PartId, number>>,
+    // ── end ai ──
   ) {
     this.world.timestep = STEP;
     this.terrain = createTerrain(this.world); // ── env: flat arena unless "Experimental: Hills" is on ──
@@ -662,6 +665,12 @@ export class Match {
       rivalLevel = enemyTier === 2 ? 2 : enemyTier >= 4 ? enemyTier - 2 : 1,
       rivalLevels: Partial<Record<PartId, number>> = {};
     if (rivalLevel > 1) for (const c of enemy) rivalLevels[c.id] = rivalLevel;
+    // ── ai: an explicit rival level list (from the roster) replaces the tier levels ──
+    if (rivalLevelsIn) {
+      for (const k of Object.keys(rivalLevels)) delete rivalLevels[k as PartId];
+      Object.assign(rivalLevels, rivalLevelsIn);
+    }
+    // ── end ai ──
     this.player = new Rover(this.world, cells, -4.6, 1, levels);
     this.enemy = new Rover(this.world, enemy, 4.6, -1, rivalLevels);
     for (const rover of [this.player, this.enemy])

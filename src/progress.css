@@ -1,0 +1,154 @@
+/* Progression screens (agent ai, v0.1.11): chests, loot, missions, daily, Trophy Road, results rows.
+   Uses the shared Liquid Glass look from style.css (.modal, .card, .btn, .reward …); only extras live here. */
+
+/* chest art in slots: kind-tinted, a gold chest glows a little */
+.slot .chest-art{width:22px;height:22px}
+.slot .chest-art.gold{filter:drop-shadow(0 0 4px rgba(255,204,51,.7))}
+.slot .chest-art.silver{filter:drop-shadow(0 0 3px rgba(200,220,240,.5))}
+
+/* tile badge (Missions: things ready to claim) */
+.tile{position:relative}
+.prog-badge{position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#e8453a;color:#fff;
+  font:900 11px/18px Nunito,sans-serif;font-style:normal;text-align:center;box-shadow:0 0 0 2px rgba(12,20,36,.8)}
+
+/* sheets */
+.prog-sheet{width:min(520px,92vw);gap:8px}
+.prog-sheet h2{font-size:22px}
+.prog-sheet .small.center{text-align:center;margin:0;color:var(--muted)}
+.prog-sheet .section{font-size:10px;font-weight:900;color:var(--muted);letter-spacing:.4px;margin-top:2px}
+.prog-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.prog-actions .btn{min-width:150px}
+.prog-actions .btn svg,.mission-prize svg,.deal svg,.daily-box svg,.road-step svg,.road-now svg,.bonus-chip svg,.chest-hero small svg{width:15px;height:15px;vertical-align:-3px}
+
+/* chest sheet */
+.chest-hero{display:flex;gap:14px;align-items:center}
+.chest-hero>.chest-art{width:74px;height:74px;flex:none}
+.chest-hero b{font-size:18px;display:block}
+.chest-hero small{display:block;font-size:12px;color:var(--muted);font-weight:800;margin-top:2px}
+.chest-hero small.tip{color:#cfe8ff;font-weight:700}
+
+/* loot */
+.loot-burst{display:grid;place-items:center;height:64px}
+.loot-burst .chest-art{width:64px;height:64px;animation:lootPop .5s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes lootPop{from{transform:scale(.3) rotate(-12deg);opacity:0}to{transform:none;opacity:1}}
+.loot-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px}
+.loot{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);
+  animation:lootIn .35s ease-out both}
+.loot:nth-child(2){animation-delay:.06s}.loot:nth-child(3){animation-delay:.12s}.loot:nth-child(4){animation-delay:.18s}.loot:nth-child(5){animation-delay:.24s}.loot:nth-child(n+6){animation-delay:.3s}
+@keyframes lootIn{from{transform:translateY(8px);opacity:0}to{transform:none;opacity:1}}
+.loot svg{width:20px;height:20px;flex:none}
+.loot b{font-size:15px}
+.loot small{font-size:11px;color:var(--muted);font-weight:800;line-height:1.1}
+.loot .swatch{width:16px;height:16px;border-radius:5px;background:var(--part-color);flex:none;box-shadow:inset 0 -2px 0 rgba(0,0,0,.25)}
+@media (prefers-reduced-motion: reduce){.loot,.loot-burst .chest-art{animation:none}}
+
+/* missions */
+.mission-list{display:flex;flex-direction:column;gap:6px}
+.mission{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 12px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1)}
+.mission b{font-size:13px;display:block}
+.mission small{font-size:10px;color:var(--muted);font-weight:800}
+.mission .bar{height:6px;border-radius:6px;background:rgba(0,0,0,.35);margin:3px 0 1px;overflow:hidden}
+.mission .bar i{display:block;height:100%;background:linear-gradient(90deg,#7fe06a,#46c93a);border-radius:6px}
+.mission.done{border-color:rgba(127,224,106,.7)}
+.mission.claimed{opacity:.55}
+.mission-prize{font-size:12px;font-weight:900;white-space:nowrap}
+.mission .btn{min-width:66px}
+
+/* daily */
+.daily-top{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.daily-box{padding:6px 10px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1)}
+.daily-box b{font-size:13px;display:block}.daily-box small{font-size:11px;color:var(--muted);font-weight:800}
+.daily-box.claimed{border-color:rgba(127,224,106,.6)}
+.deal-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.deal{display:flex;flex-direction:column;gap:5px;padding:6px 8px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1)}
+.deal b{font-size:12px;min-height:30px}
+.cmd-shards{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.cmd-shard{display:grid;grid-template-columns:auto 1fr;column-gap:6px;align-items:center;padding:5px 8px;border-radius:12px;background:rgba(255,255,255,.06)}
+.cmd-shard .swatch{grid-row:span 2;width:14px;height:28px;border-radius:5px;background:var(--part-color)}
+.cmd-shard b{font-size:12px}.cmd-shard small{font-size:10px;color:var(--muted);font-weight:800}
+
+/* Trophy Road */
+.road-now{display:flex;align-items:center;gap:8px}
+.road-now b{font-size:20px}.road-now small{font-size:11px;color:var(--muted);font-weight:800}
+.road-list{display:flex;flex-direction:column;gap:4px}
+.road-step{display:flex;align-items:center;gap:10px;padding:5px 10px;border-radius:10px;background:rgba(255,255,255,.05);font-size:12px;font-weight:800}
+.road-step .road-at{width:64px;font-weight:900;color:var(--gold)}
+.road-step .chest-art{width:16px;height:16px;vertical-align:-3px}
+.road-step.passed{opacity:.5}
+.road-step.next{background:rgba(255,196,138,.18);border:1px solid rgba(255,196,138,.6)}
+.road-step .ok{color:#7fe06a}
+
+/* results */
+.rival-line{font-size:13px;font-weight:800;color:var(--muted);margin-top:-4px}
+.rival-line b{font-weight:900}
+.reward-chips{display:flex;gap:8px;justify-content:center}
+.reward-chips .chip-val{margin:0;font-weight:900}
+.bonus-row{display:flex;flex-wrap:wrap;gap:5px;justify-content:center;max-width:min(560px,80vw)}
+.bonus-chip{font-size:11px;font-weight:900;padding:3px 9px;border-radius:999px;background:rgba(255,196,138,.22);border:1px solid rgba(255,196,138,.55);color:#ffe2c4;display:inline-flex;align-items:center;gap:3px}
+.bonus-chip.mission{background:rgba(127,224,106,.18);border-color:rgba(127,224,106,.6);color:#d9f7d2}
+.bonus-chip .chest-art{width:14px;height:14px}
+.prog-chest .chest-art{width:32px;height:32px}
+.results .reward-list.prog{gap:6px;align-items:center;width:min(460px,72vw)}
+.results .reward-list.prog .reward{width:100%}
+/* short landscape phones: tighten the results screen */
+@media (max-height:430px){
+  .results{gap:5px}
+  .results .reward-list.prog .road-row{min-height:30px;padding-top:2px;padding-bottom:2px}
+  .results .prog-chest{min-height:30px}
+  .results .prog-chest .chest-art{width:24px;height:24px}
+  .results .prog-chest b{font-size:14px}
+}
+
+/* chest slot states (own classes, so they don't clash with the battle .timer) */
+.slot.waiting{color:#dbe6ff}
+.slot.waiting b{font-size:9px;font-weight:900;white-space:nowrap}
+.slot.ready{background:linear-gradient(180deg,rgba(150,240,128,.92),rgba(80,200,60,.88))!important;color:#123a0b}
+/* chest odds table */
+.odds{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);font-size:12px;font-weight:800;color:#dbe6ff}
+.odds svg{width:14px;height:14px;vertical-align:-2px;margin-right:2px}
+.odds b{color:#fff}
+.tip-row small{color:#ffe2c4!important}
+/* inline icons next to numbers (the global svg rule makes them blocks) */
+.mission-prize,.daily-box small{display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap}
+.mission-prize svg,.daily-box small svg{display:inline-block}
+.deal{flex-direction:row;align-items:center;justify-content:space-between}
+.deal b{min-height:0}
+.deal .btn{min-width:74px}
+.daily-box{min-height:0}
+/* keep icons inline with their numbers everywhere in the sheets and result chips */
+.prog-sheet svg,.bonus-chip svg{display:inline-block;flex:none}
+.odds span,.road-step .grow,.road-step .road-at,.bonus-chip{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+.road-step .chest-art{width:18px;height:18px}
+
+/* ── v0.1.11 Craft Clash-style touches ── */
+/* POWER rating (fist + number) */
+.power-tag{display:inline-flex;align-items:center;gap:2px;font-weight:900;color:#ffe2c4}
+.power-tag .fist{width:14px;height:14px;display:inline-block}
+.rival-line small{font-size:12px}
+/* results: rows slide in one by one */
+.pop-row{width:100%;display:flex;flex-direction:column;align-items:center;animation:rowIn .35s ease-out both;animation-delay:calc(var(--i) * .18s)}
+@keyframes rowIn{from{transform:translateY(10px) scale(.96);opacity:0}to{transform:none;opacity:1}}
+/* chest reveal: each card pops after the one before */
+.loot{animation:cardPop .4s cubic-bezier(.2,1.5,.4,1) both!important;animation-delay:calc(.25s + var(--i,0) * .22s)!important}
+@keyframes cardPop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+/* results progress bars: next Trophy Road reward + win streak */
+.prog-bars{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%}
+.pbar{padding:5px 10px;border-radius:12px;background:var(--glass,rgba(18,28,50,.55));border:1px solid rgba(255,255,255,.16);font-size:11px;font-weight:900}
+.pbar span{display:flex;align-items:center;gap:4px;flex-wrap:wrap;white-space:nowrap}
+.pbar em{font-style:normal;color:var(--gold,#ffcc33);display:inline-flex;align-items:center;gap:2px}
+.pbar svg{width:13px;height:13px;display:inline-block}
+.pbar .track{display:block;height:7px;border-radius:7px;background:rgba(0,0,0,.4);margin-top:4px;overflow:hidden}
+.pbar .track i{display:block;height:100%;border-radius:7px;background:linear-gradient(90deg,#ffd9a8,#ffb066)}
+.pbar.streak .track i{background:linear-gradient(90deg,#9ff08a,#46c93a)}
+/* missions as a grid of cards */
+.mission-list{display:grid!important;grid-template-columns:repeat(3,1fr);gap:6px}
+.mission{flex-direction:column;align-items:stretch;gap:4px;padding:8px 10px!important}
+.mission .mission-prize{justify-content:flex-start}
+.mission.bonus{grid-column:1/-1;flex-direction:row;align-items:center}
+.mission.bonus .chest-art{width:18px;height:18px}
+/* Trophy Road part cards */
+.new-part{display:grid!important;grid-template-columns:auto 1fr;column-gap:6px;align-items:center;margin-right:8px}
+.new-part .swatch{grid-row:span 2;width:14px;height:26px;border-radius:5px;background:var(--part-color)}
+.new-part b{font-size:12px}.new-part small{font-size:10px;color:var(--muted);font-weight:700}
+@media (prefers-reduced-motion: reduce){.pop-row,.loot{animation:none!important}}
+.plate .power-tag{font-size:11px;opacity:.9}.plate .power-tag .fist{width:11px;height:11px}
