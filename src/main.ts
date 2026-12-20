@@ -20,7 +20,7 @@ import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
 import './style.css';
 
-const VERSION='v0.1.9';
+const VERSION='v0.1.10';
 const app=document.getElementById(import.meta.env.MODE==='inline'?'cr-inline-root-011':'app') as HTMLDivElement;
 const STORE='crafty-rumble-v0.1';
 

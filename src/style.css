@@ -311,3 +311,39 @@ body.dragging-part{cursor:grabbing}
 .btn.red{background:#e0483d;color:#fff;box-shadow:0 4px 0 #8f2620}
 .ghost-actions .btn{white-space:nowrap}
 .ghost-panel{width:auto;min-width:118px;max-width:172px}
+
+/* ============ v0.1.10 theme: "Midnight Toy" (Hybrid 3) ============
+   Midnight Gold's layout (dark midnight panels, thin borders, Exo 2 headings)
+   with Toy Box Blue's button colours: green = go / confirm, orange = tabs & accents, white = secondary. */
+:root{
+  --navy:#131e33; --navy-2:#18263f; --navy-3:#1c2b47; --ink:#0c1424; --line:#2a3b5c; --muted:#a4b3cc;
+  --go:#46c93a; --go-d:#2b8a22; --go-ink:#0f3a08;
+  --accent:#ff8a1f; --accent-d:#b85a0a; --accent-ink:#2a1200;
+  --paper:#e3ecfb; --paper-d:#9fb2d6; --paper-ink:#14254a;
+  --green:#46c93a; --green-d:#2b8a22; --orange:#ff8a1f; --orange-d:#b85a0a;
+  --yellow:#ffcc33; --yellow-d:#b88c0a; --gold:#ffcc33;
+  background:var(--ink);
+}
+.lil{font-family:'Exo 2',Nunito,system-ui,sans-serif;font-weight:800;letter-spacing:.2px}
+.garage{background:var(--ink)}
+/* panels: midnight with a thin line instead of a chunky drop shadow */
+.card,.pill,.tile,.player,.statbar{background:var(--navy);border:1px solid var(--line);box-shadow:none}
+.icon-btn{background:var(--navy-3);border:1px solid var(--line);box-shadow:none;border-radius:10px}
+.card{border-radius:12px}
+.seg{background:var(--navy);border:1px solid var(--line)}
+.seg button{color:#dbe4f5}
+.seg button.active{background:var(--accent);color:var(--accent-ink)}
+.tag{background:var(--accent);color:var(--accent-ink)}
+.bar{background:var(--navy-3)}
+/* buttons: toy colours */
+.btn{border-radius:10px}
+.btn.green{background:var(--go);box-shadow:0 4px 0 var(--go-d);color:var(--go-ink)}
+.btn.orange,.btn.purple{background:var(--accent);box-shadow:0 4px 0 var(--accent-d);color:var(--accent-ink)}
+.btn.yellow{background:var(--go);box-shadow:0 4px 0 var(--go-d);color:var(--go-ink)}
+.btn.yellow.shop-link,.btn.yellow.shop{background:var(--accent);box-shadow:0 4px 0 var(--accent-d);color:var(--accent-ink)}
+.btn.dark{background:var(--paper);box-shadow:0 4px 0 var(--paper-d);color:var(--paper-ink)}
+.btn.red{background:#e8453a;box-shadow:0 4px 0 #8f2620;color:#fff}
+.ghost-panel{background:rgba(19,30,51,.94);border:1px solid var(--line);box-shadow:none}
+.tabs2 button.on,.cats button.on{background:var(--accent);color:var(--accent-ink)}
+.part.active,.cmd.on{border-color:var(--accent)}
+.garage h1,.shop h1{text-shadow:0 2px 0 #000a}

@@ -115,7 +115,7 @@ export class View {
   buildWork() {
     const ground = new T.Mesh(
       new T.PlaneGeometry(36, 36),
-      new T.MeshStandardMaterial({ color: 0x38464a, roughness: 0.88 }),
+      new T.MeshStandardMaterial({ color: 0x111b2e, roughness: 0.9 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.72;
@@ -123,17 +123,17 @@ export class View {
     this.stand.add(ground);
     const plate = new T.Mesh(
       new T.CylinderGeometry(2.1, 2.18, 0.18, 64),
-      new T.MeshStandardMaterial({ color: 0x3d565a, metalness: 0.4, roughness: 0.71 }),
+      new T.MeshStandardMaterial({ color: 0x1c2b47, metalness: 0.35, roughness: 0.7 }),
     );
     plate.position.y = -0.62;
     plate.receiveShadow = true;
     this.stand.add(plate);
-    const grid = new T.GridHelper(18, 36, 0x718b87, 0x4b5e5d);
+    const grid = new T.GridHelper(18, 36, 0x3a5078, 0x22324f);
     grid.position.y = -0.615;
     this.stand.add(grid);
     const ring = new T.Mesh(
       new T.TorusGeometry(2.06, 0.012, 6, 96),
-      new T.MeshStandardMaterial({ color: 0xeeb55b, emissive: 0x8c571e, emissiveIntensity: 0.8 }),
+      new T.MeshStandardMaterial({ color: 0xffcc33, emissive: 0x8c6a10, emissiveIntensity: 0.8 }),
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = -0.525;
@@ -206,8 +206,8 @@ export class View {
     this.mode = mode;
     this.workshop.visible = mode === 'workshop';
     this.environment.visible = mode === 'arena';
-    this.scene.background = new T.Color(mode === 'workshop' ? 0x27363b : 0xabc9ce);
-    this.scene.fog = mode === 'arena' ? new T.Fog(0xb9d1cd, 18, 48) : new T.Fog(0x27363b, 13, 29);
+    this.scene.background = new T.Color(mode === 'workshop' ? 0x0c1424 : 0xabc9ce);
+    this.scene.fog = mode === 'arena' ? new T.Fog(0xb9d1cd, 18, 48) : new T.Fog(0x0c1424, 13, 29);
   }
   setBlueprint(cells: Cell[]) {
     this.vehicle.clear();
