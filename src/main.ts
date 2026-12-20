@@ -20,7 +20,7 @@ import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
 import './style.css';
 
-const VERSION='v0.1.7';
+const VERSION='v0.1.8';
 const app=document.getElementById(import.meta.env.MODE==='inline'?'cr-inline-root-011':'app') as HTMLDivElement;
 const STORE='crafty-rumble-v0.1';
 
@@ -199,6 +199,15 @@ function partCard(id:PartId){const p=BY_ID[id],lv=save.levels[id]||1,ok=availabl
 function editorButtons(){const tools:[EditorMode,string][]=save.build==='Fixed'?[['replace','Replace']]:[['place','Attach'],['move','Move'],['remove','Remove'],['replace','Replace']];
  return `<div class="seg">${tools.map(([id,n])=>`<button data-edit="${id}" class="${editMode===id?'active':''}" aria-pressed="${editMode===id}">${n}</button>`).join('')}</div>`}
 function editorHint(){return editMode==='move'?'Drag a block onto another face.':editMode==='remove'?'Tap a block to remove it.':editMode==='replace'?'Drag a part onto a block to swap it.':'Drag a part onto your machine.'}
+// Ghost panel: after you drop or tap a part it waits as a see-through ghost. Nudge it one block at a
+// time with the X / Y / Z buttons (colours match the arrows on the ghost, like Blender), then ✓ Place or ✕.
+// Keyboard: ←/→ = X, ↑/↓ = Y, Q/E = Z, Enter = place, Esc = cancel.
+function ghostPanel(){const p=editor?.pending;if(!p)return '';const ok=!!p.plan.next;
+ const row=(axis:'x'|'y'|'z',minus:string,plus:string)=>`<div class="nudge-row ${axis}"><button data-nudge="${axis},-1" aria-label="${axis.toUpperCase()} minus">${minus}</button><b>${axis.toUpperCase()}</b><button data-nudge="${axis},1" aria-label="${axis.toUpperCase()} plus">${plus}</button></div>`;
+ return `${row('x','◀','▶')}${row('y','▼','▲')}${row('z','↙','↗')}
+ <div class="ghost-msg ${ok?'ok':'bad'}">${text(p.plan.message)}</div>
+ <div class="ghost-actions"><button class="btn dark small" data-act="ghostCancel" aria-label="Cancel">✕</button><button class="btn green small" data-act="ghostPlace" ${ok?'':'disabled'}>✓ Place</button></div>`}
+function syncGhostPanel(){const el=$('ghostPanel');if(el){el.innerHTML=ghostPanel();el.classList.toggle('on',!!editor?.pending)}}
 function garage(){const s=buildTotals(blueprint()),c=commander();return `<div class="screen garage">
  <div class="topbar">
   <div class="row-gap"><button class="icon-btn" data-page="home" aria-label="Back to home">${ICON.back}</button><h1 class="lil">Workshop</h1>${sandbox?'<span class="tag">Sandbox</span>':''}</div>
@@ -216,6 +225,7 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
   <div class="scene" id="canvasMount"></div>
   <div class="view-tools"><button class="icon-btn" data-act="rotate" aria-label="Rotate view">${ICON.rotate}</button><button class="icon-btn" data-act="homeView" aria-label="Reset camera">${ICON.house}</button></div>
   <div class="fps" id="fps">${fps||'--'} FPS</div>
+  <div class="ghost-panel ${editor?.pending?'on':''}" id="ghostPanel">${ghostPanel()}</div>
   <div class="build-bar">
    <button class="btn dark small" data-act="resetBlueprint">Reset</button>${save.build==='Free'?'<button class="btn dark small" data-act="clear">Core only</button>':''}
    ${editorButtons()}
@@ -327,6 +337,9 @@ function hud(){if(!match)return;const p=match.player,e=match.enemy,t=Math.ceil(m
   pct(k+'Energy',100*r.energy/r.maxEnergy)}}
 
 app.addEventListener('click',e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('button');if(!b||b.disabled)return;const d=b.dataset;
+ if(d.nudge){const [axis,step]=d.nudge.split(','),n=Number(step);editor?.nudge(axis==='x'?n:0,axis==='y'?n:0,axis==='z'?n:0);return}
+ if(d.act==='ghostPlace'){editor?.confirm();syncGhostPanel();return}
+ if(d.act==='ghostCancel'){editor?.clearPending();return}
  if(d.page){if(page==='arena')leave(d.page as Page);settings=false;page=d.page as Page;render();return}
  if(d.buy)return buy(d.buy as PartId);
  if(d.upgrade)return upgrade(d.upgrade as PartId);
@@ -365,7 +378,7 @@ app.addEventListener('change',e=>{const a=e.target as HTMLSelectElement,k=a.data
 // Swipe up/down = scroll the parts list. Drag sideways (or any direction with a mouse) = pick the part up.
 interface PaletteDrag{id:PartId;x:number;y:number;pointer:number;touch:boolean;moved:boolean;token:HTMLDivElement|null}
 let paletteDrag:PaletteDrag|null=null;
-const LIFT=46; // on touch, aim this many px above the finger so it doesn't hide the drop spot
+const LIFT=80; // on touch, aim this many px above the finger so it doesn't hide the drop spot
 const aim=(d:PaletteDrag,e:PointerEvent)=>({x:e.clientX,y:e.clientY-(d.touch?LIFT:0)});
 function makeToken(id:PartId){const p=BY_ID[id],el=document.createElement('div');el.className='drag-token';el.style.setProperty('--part-color',hex(p.color));el.innerHTML=`<i></i><b>${text(p.name)}</b>`;document.body.append(el);return el}
 function endPaletteDrag(){const d=paletteDrag;paletteDrag=null;document.body.classList.remove('dragging-part');d?.token?.remove();document.querySelector('.build')?.classList.remove('drop-target');if(editor){editor.paletteDragging=false;editor.hideGhost()}}
@@ -377,7 +390,7 @@ window.addEventListener('pointermove',e=>{const d=paletteDrag;if(!d||e.pointerId
  const at=aim(d,e);d.token!.style.transform=`translate(${at.x}px,${at.y}px)`;d.token!.dataset.state=editor.palettePreview(at.x,at.y,d.id)});
 window.addEventListener('pointerup',e=>{const d=paletteDrag;if(!d||e.pointerId!==d.pointer)return;if(!d.moved){paletteDrag=null;return}
  const at=aim(d,e),id=d.id;endPaletteDrag();
- if(editor?.inside(at.x,at.y)){selection=id;if(editor.paletteDrop(at.x,at.y,id))return;const hint=$('editorHint');if(hint)hint.textContent='Couldn\'t attach there. Try closer to an open face.'}
+ if(editor?.inside(at.x,at.y)){selection=id;if(editor.paletteDrop(at.x,at.y,id)){syncGhostPanel();return}const hint=$('editorHint');if(hint)hint.textContent='Couldn\'t attach there. Try closer to an open face.'}
  else{const hint=$('editorHint');if(hint)hint.textContent='Drop the part on the build area to attach it.'}});
 window.addEventListener('pointercancel',e=>{if(paletteDrag&&e.pointerId===paletteDrag.pointer)endPaletteDrag()});
 
@@ -387,6 +400,8 @@ function command(){if(!match)return;match.input={drive:Number(held.has('forward'
 app.addEventListener('pointerdown',e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-hold]');if(!b)return;e.preventDefault();b.setPointerCapture(e.pointerId);held.add(b.dataset.hold!);b.classList.add('held');command()});
 for(const ev of ['pointerup','pointercancel','lostpointercapture'])app.addEventListener(ev,e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-hold]');if(b){held.delete(b.dataset.hold!);b.classList.remove('held');command()}});
 const kmap:Record<string,string>={a:'reverse',arrowleft:'reverse',d:'forward',arrowright:'forward',' ':'tool',shift:'boost'};
+addEventListener('keydown',e=>{if(page==='garage'&&editor?.pending&&!settings){const k=e.key,n:Record<string,[number,number,number]>={ArrowLeft:[-1,0,0],ArrowRight:[1,0,0],ArrowUp:[0,1,0],ArrowDown:[0,-1,0],q:[0,0,-1],e:[0,0,1],Q:[0,0,-1],E:[0,0,1]};
+  if(n[k]){e.preventDefault();editor.nudge(...n[k]);return}if(k==='Enter'){e.preventDefault();editor.confirm();syncGhostPanel();return}if(k==='Escape'){editor.clearPending();return}}});
 addEventListener('keydown',e=>{const c=kmap[e.key.toLowerCase()];if(!c||page!=='arena'||settings)return;e.preventDefault();held.add(c);command()});
 addEventListener('keyup',e=>{const c=kmap[e.key.toLowerCase()];if(c){held.delete(c);command()}});
 addEventListener('blur',()=>{held.clear();command()});
@@ -433,6 +448,7 @@ async function init(){
    allowed:(id,quantity)=>available(id)&&(sandbox||owned(id)>=quantity),commit:(cells,msg)=>{setCells(cells);render();toast(msg)},
    hint:msg=>{const el=$('editorHint');if(el)el.textContent=msg},
    orbit:(dx,dy)=>{if(view){view.yaw+=dx*.012;view.pitch=Math.max(-.3,Math.min(1.35,view.pitch+dy*.009))}},
+   pendingChanged:()=>syncGhostPanel(),
    zoom:factor=>{if(view)view.zoom=Math.max(.45,Math.min(2.3,view.zoom*factor))},active:()=>page==='garage'&&!settings});
   view.onFPS=n=>{fps=n;const el=$('fps');if(el)el.textContent=n+' FPS'};view.setBlueprint(blueprint())}
  catch(e){webGLError='WebGL could not start on this device. Try Safari or Chrome with hardware acceleration.';console.error(e)}

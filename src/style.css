@@ -271,3 +271,23 @@ body.dragging-part{cursor:grabbing}
 .ko-banner.draw b{color:#e8eef5;text-shadow:0 5px 0 #2b3550,0 0 14px rgba(0,0,0,.55)}
 .ko-banner small{display:inline-block;margin-top:8px;padding:4px 14px;border-radius:999px;background:rgba(15,24,48,.82);color:#fff;font-size:17px}
 @keyframes koIn{0%{opacity:0;transform:translate(-50%,-50%) scale(2.2)}100%{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+
+/* ghost placement panel (v0.1.8) */
+.ghost-panel{position:absolute;left:10px;top:10px;z-index:4;display:none;flex-direction:column;gap:5px;padding:8px;border-radius:14px;
+ background:rgba(15,24,48,.9);box-shadow:0 4px 0 rgba(0,0,0,.35);width:158px}
+.ghost-panel.on{display:flex}
+.nudge-row{display:grid;grid-template-columns:44px 1fr 44px;align-items:center;gap:6px}
+.nudge-row b{text-align:center;font-family:'Lilita One',system-ui,sans-serif;font-size:17px}
+.nudge-row button{height:36px;border-radius:10px;border:0;font-size:16px;font-weight:900;color:#fff;cursor:pointer;touch-action:manipulation}
+.nudge-row.x button{background:#d9463c}.nudge-row.x b{color:#ff7a70}
+.nudge-row.y button{background:#3f9a3c}.nudge-row.y b{color:#7fdc72}
+.nudge-row.z button{background:#2f6fd6}.nudge-row.z b{color:#7fb0ff}
+.nudge-row button:active{transform:translateY(2px)}
+.ghost-msg{font-size:12px;font-weight:800;line-height:1.2;padding:2px 2px}
+.ghost-msg.ok{color:#9eeab1}.ghost-msg.bad{color:#ff8f84}
+.ghost-actions{display:grid;grid-template-columns:44px 1fr;gap:6px}
+.ghost-actions .btn{min-height:38px;padding:0 8px}
+/* the hint sits ABOVE the bottom bar as one readable line, instead of being squeezed into a narrow column */
+.build-bar .hint{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);flex:none;width:max-content;max-width:92%;
+ padding:4px 12px;border-radius:999px;background:rgba(15,24,48,.78);pointer-events:none}
+.build-bar .btn.lil{margin-left:auto}

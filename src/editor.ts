@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { BY_ID, CELL, copyCells, key, validate, type Cell, type PartId } from './catalog';
-import { createPart } from './parts';
+import { createPart, WHEELS } from './parts';
 
 export type EditorMode = 'place' | 'replace' | 'move' | 'remove' | 'orbit';
 export type Point = Pick<Cell, 'x' | 'y' | 'z'>;
@@ -22,6 +22,71 @@ export interface EditPlan {
   noop?: boolean;
 }
 const same = (a: Point, b: Point) => key(a) === key(b);
+/**
+ * Round wheels are a bit bigger than one block (so they reach the ground under the chassis).
+ * Two of them right next to each other (one step apart in x or y, same side) would overlap,
+ * so that spot is not allowed. Returns a message, or null when the wheel at `at` is fine.
+ */
+export function wheelTouch(cells: Cell[], at: Point): string | null {
+  const here = cells.find((c) => same(c, at));
+  if (!here || !WHEELS[here.id]) return null;
+  const near = cells.find(
+    (c) =>
+      WHEELS[c.id] &&
+      c.z === at.z &&
+      Math.abs(c.x - at.x) + Math.abs(c.y - at.y) === 1,
+  );
+  return near ? 'Too close: wheels would touch. Leave one block between wheels.' : null;
+}
+/**
+ * Plan putting `part` at an exact grid spot (used by the ghost: X/Y/Z nudges move `target`).
+ *  place   → a new part at target (must be empty)
+ *  move    → `source` moves to target
+ *  replace → the block already at target is swapped for `part`
+ */
+export function planAt(
+  cells: Cell[],
+  target: Point,
+  part: PartId,
+  canUse: (part: PartId, count: number) => boolean,
+  mode: 'place' | 'move' | 'replace' = 'place',
+  source?: Cell,
+): EditPlan {
+  const bad = (message: string): EditPlan => ({ target, part, next: null, message });
+  let next = copyCells(cells);
+  if (mode === 'replace') {
+    const old = next.find((c) => same(c, target));
+    if (!old) return bad('Move the ghost onto a block to swap it.');
+    if (old.id === 'core') return bad('The core must stay in place.');
+    if (old.id === part) return { target, part, next: null, message: BY_ID[part].name + ' already installed.', noop: true };
+    next = next.map((c) => (same(c, target) ? { ...c, id: part } : c));
+  } else {
+    if (mode === 'move' && source) {
+      if (same(source, target)) return { target, part, next: null, message: 'Nudge the ghost to a new spot.', noop: true };
+      next = next.filter((c) => !same(c, source));
+    }
+    if (next.some((c) => same(c, target))) return bad('This spot is taken.');
+    next.push({ ...target, id: part });
+  }
+  const issue = validate(next) || wheelTouch(next, target);
+  if (issue) return bad(issue === 'Every part must connect to the core.' ? 'Not touching your machine here.' : issue);
+  if (mode !== 'move' && !canUse(part, next.filter((c) => c.id === part).length))
+    return bad('Part locked or insufficient inventory.');
+  return {
+    target,
+    part,
+    next,
+    message: (mode === 'move' ? 'Move ' : mode === 'replace' ? 'Swap in ' : 'Place ') + BY_ID[part].name + ' here?',
+  };
+}
+/** A part waiting for the player to confirm (✓ Place) — shown as a see-through ghost they can nudge. */
+export interface Pending {
+  target: Point;
+  part: PartId;
+  mode: 'place' | 'move' | 'replace';
+  source?: Cell;
+  plan: EditPlan;
+}
 export function editPlan(
   cells: Cell[],
   req: EditRequest,
@@ -63,7 +128,7 @@ export function editPlan(
     if (next.some((c) => same(c, dest))) return bad('This cell is occupied.');
     next.push({ ...dest, id: part });
   }
-  const issue = validate(next);
+  const issue = validate(next) || (mode !== 'remove' ? wheelTouch(next, dest) : null);
   if (issue) return bad(issue);
   if (mode !== 'remove' && mode !== 'move' && !canUse(part, next.filter((c) => c.id === part).length))
     return bad('Part locked or insufficient inventory.');
@@ -89,10 +154,16 @@ interface EditorHooks {
   orbit: (dx: number, dy: number) => void;
   zoom: (factor: number) => void;
   active: () => boolean;
+  /** Called whenever the ghost appears, moves or goes away (main.ts redraws the X/Y/Z panel). */
+  pendingChanged?: (p: Pending | null) => void;
 }
 export class WorkshopEditor {
   /** True while main.ts is dragging a part from the tray; the editor's own hover preview pauses. */
   paletteDragging = false;
+  /** The ghost part waiting for ✓ Place (null = nothing pending). */
+  pending: Pending | null = null;
+  /** Blender-style axis arrows shown on the ghost while it waits: X red, Y green, Z blue. */
+  private axes = new T.AxesHelper(CELL * 0.95);
   private ray = new T.Raycaster();
   private bounds = new T.Box3();
   private ghost = new T.Group();
@@ -129,6 +200,10 @@ export class WorkshopEditor {
     this.outline.renderOrder = 40;
     this.ghost.add(this.outline);
     this.ghost.visible = false;
+    (this.axes.material as T.LineBasicMaterial).depthTest = false;
+    this.axes.renderOrder = 42;
+    this.axes.visible = false;
+    this.ghost.add(this.axes);
     this.scene.add(this.ghost);
     this.sourceOutline = new T.LineSegments(
       this.edgeGeo,
@@ -198,6 +273,7 @@ export class WorkshopEditor {
     if (c) this.sourceOutline.position.set(c.x * CELL, c.y * CELL, c.z * CELL);
   }
   reset() {
+    this.clearPending();
     this.setSource(null);
     this.down = null;
     this.touches.clear();
@@ -205,8 +281,59 @@ export class WorkshopEditor {
     this.hideGhost();
   }
   hideGhost() {
+    if (this.pending) {
+      // a waiting ghost stays visible until ✓ Place or ✕ Cancel
+      this.lastKey = '';
+      this.preview(this.pending.plan);
+      return;
+    }
     this.ghost.visible = false;
     this.lastKey = '';
+  }
+  // ───────────── Ghost placement (place → nudge X/Y/Z → ✓ Place) ─────────────
+  /** Start (or replace) the waiting ghost from a plan. Invalid spots are allowed: the ghost turns red. */
+  private hold(plan: EditPlan, mode: Pending['mode'], source?: Cell) {
+    this.pending = { target: { ...plan.target }, part: plan.part, mode, source, plan };
+    this.refresh();
+  }
+  private refresh() {
+    const p = this.pending;
+    if (!p) return;
+    p.plan = planAt(this.hooks.cells(), p.target, p.part, this.hooks.allowed, p.mode, p.source);
+    this.lastKey = '';
+    this.preview(p.plan);
+    this.axes.visible = true;
+    this.hooks.pendingChanged?.(p);
+  }
+  /** Move the ghost one grid block along x, y or z. */
+  nudge(dx: number, dy: number, dz: number) {
+    const p = this.pending;
+    if (!p) return;
+    p.target = { x: p.target.x + dx, y: p.target.y + dy, z: p.target.z + dz };
+    this.refresh();
+  }
+  /** ✓ Place: commit the ghost if its spot is allowed. Returns true when it was placed. */
+  confirm() {
+    const p = this.pending;
+    if (!p) return false;
+    if (!p.plan.next) {
+      this.hooks.hint(p.plan.message);
+      return false;
+    }
+    const plan = p.plan;
+    this.clearPending(false);
+    this.apply(plan);
+    return true;
+  }
+  /** ✕ Cancel: throw the ghost away, nothing changes. */
+  clearPending(notify = true) {
+    if (!this.pending) return;
+    this.pending = null;
+    this.axes.visible = false;
+    this.setSource(null);
+    this.ghost.visible = false;
+    this.lastKey = '';
+    if (notify) this.hooks.pendingChanged?.(null);
   }
   private preview(plan: EditPlan | null) {
     if (!plan) {
@@ -337,8 +464,9 @@ export class WorkshopEditor {
       this.hideGhost();
       return false;
     }
-    this.apply(plan);
-    return !!plan.next;
+    // Don't attach yet: leave a ghost the player can nudge with X/Y/Z, then ✓ Place.
+    this.hold(plan, this.hooks.fixed() ? 'replace' : 'place');
+    return true;
   }
   private apply(p: EditPlan) {
     this.hideGhost();
@@ -398,7 +526,7 @@ export class WorkshopEditor {
       d.py = e.clientY;
       return;
     }
-    if (mode === 'orbit') {
+    if (mode === 'orbit' || this.pending) {
       this.hideGhost();
       return;
     }
@@ -426,7 +554,7 @@ export class WorkshopEditor {
     if (d.drag) {
       if (d.moving && this.source) {
         let h = this.pick(e.clientX, e.clientY, this.source);
-        if (h) this.apply(this.plan(h, 'move'));
+        if (h) this.hold(this.plan(h, 'move'), 'move', this.source);
         else {
           this.hideGhost();
           this.hooks.hint('Drop onto a visible face to move the part.');
@@ -445,10 +573,12 @@ export class WorkshopEditor {
         return;
       }
       const h = this.pick(e.clientX, e.clientY, this.source);
-      if (h) this.apply(this.plan(h, 'move'));
+      if (h) this.hold(this.plan(h, 'move'), 'move', this.source);
       return;
     }
-    this.apply(this.plan(d.hit, mode));
+    // tapping a face in Attach / Replace makes a ghost too; Remove happens right away
+    if (mode === 'place' || mode === 'replace') this.hold(this.plan(d.hit, mode), mode);
+    else this.apply(this.plan(d.hit, mode));
   };
   private onCancel = () => {
     this.down = null;

@@ -63,6 +63,31 @@ interface Debris {
   body: R.RigidBody;
   mesh: T.Group;
   time: number;
+  /** Destroyed parts (HP 0) crumble: they shrink away over BREAK_TIME s instead of lying around. */
+  shrink?: number;
+  scale?: number;
+}
+/** How long a destroyed part takes to crumble away. */
+const BREAK_TIME = 0.45;
+/** Damage colour: a part fills in with this red as it loses HP (Craft Clash style), full red just before it breaks. */
+const HURT_RED = new T.Color(0xff2414);
+/**
+ * Tint one part by how hurt it is: 0 = its normal colours, 1 = almost solid red, glowing a little.
+ * The part's materials are cloned the first time (they are shared between parts), and the original
+ * colours are kept in userData so the tint is always measured from them.
+ */
+export function tintPart(mesh: T.Object3D, hurt: number) {
+  const f = Math.max(0, Math.min(1, hurt));
+  mesh.traverse((o) => {
+    if (!(o instanceof T.Mesh) || !(o.material instanceof T.MeshStandardMaterial)) return;
+    if (!o.userData.base) {
+      o.material = o.material.clone();
+      o.userData.base = o.material.color.clone();
+    }
+    const m = o.material as T.MeshStandardMaterial;
+    m.color.copy(o.userData.base as T.Color).lerp(HURT_RED, f * 0.85);
+    m.emissive.copy(HURT_RED).multiplyScalar(f * f * 0.35);
+  });
 }
 type V3 = { x: number; y: number; z: number };
 
@@ -82,6 +107,8 @@ const DEFAULT_TOP_SPEED: Partial<Record<PartId, number>> = {
 /** Boost multiplies the target speed by this. */
 const BOOST_SPEED = 1.6;
 /** How much wheel torque one point of motor Power gives (shared by all driven wheels). */
+/** Tool spin: full turns per second for each point of ATK (Joshua: one third — ATK 3 → 1 turn/s). */
+const SPIN_TURNS_PER_ATK = 1 / 3; // ATK 3 = 1 turn/s, ATK 30 = 10, ATK 120 = 40
 const TORQUE_PER_POWER = 0.2;
 /** Traction assist (see drive()): a wheel spinning this much faster (m/s) than the machine counts as slipping… */
 const SLIP_SPEED = 0.6,
@@ -134,6 +161,8 @@ const MACHINE_GROUPS = (0x0004 << 16) | 0xfffd,
   DEBRIS_GROUPS = (0x0002 << 16) | 0xfffb;
 
 export class Rover {
+  /** Upgrade levels of this machine's parts (tool spin speed follows ATK). */
+  levels: Partial<Record<PartId, number>> = {};
   /** Seconds since this machine's weapon last hit the enemy's weapon (a clash). The AI reads it. */
   clashAge = 99;
   root = new T.Group();
@@ -159,6 +188,7 @@ export class Rover {
     levels: Partial<Record<PartId, number>> = {},
   ) {
     this.facing = face;
+    this.levels = levels;
     const spawnY = 1.05;
     this.body = world.createRigidBody(
       R.RigidBodyDesc.dynamic()
@@ -430,7 +460,7 @@ export class Rover {
     );
   }
   /** Copy physics positions onto the 3D models (called once per frame after the physics step). */
-  sync() {
+  sync(dt = STEP) {
     const p = this.body.translation(),
       q = this.body.rotation();
     this.chassis.position.set(p.x, p.y, p.z);
@@ -443,14 +473,17 @@ export class Rover {
           r = part.wheelBody.rotation();
         part.holder.position.set(w.x, w.y, w.z);
         part.holder.quaternion.set(r.x, r.y, r.z, r.w);
-      } else if (
-        (part.cell.id === "drill" || part.cell.id === "saw") &&
-        this.toolActive
-      ) {
+      } else if (part.cell.id === "drill" || part.cell.id === "saw") {
+        // Tools spin the whole battle: SPIN_TURNS_PER_ATK full turns per second for each point of ATK
+        // (Joshua's rule: ATK 3 = 3 turns/s), so an upgraded tool visibly spins faster.
         const rotor = part.mesh.getObjectByName("rotor");
         if (rotor) {
-          if (part.cell.id === "drill") rotor.rotation.x += 0.18;
-          else rotor.rotation.z += 0.12;
+          const atk = partStats(part.cell.id, this.levels[part.cell.id] || 1).atk,
+            turn = Math.PI * 2 * atk * SPIN_TURNS_PER_ATK * dt;
+          // drill: the spiral flutes travel back toward the mount (it bores forward);
+          // saw: the front edge runs DOWN into whatever it cuts (seen from the camera, clockwise for you)
+          if (part.cell.id === "drill") rotor.rotation.x = (rotor.rotation.x + turn) % (Math.PI * 2);
+          else rotor.rotation.z = (rotor.rotation.z - turn) % (Math.PI * 2);
         }
       }
     }
@@ -675,9 +708,17 @@ export class Match {
       who: rover === this.player ? "player" : "enemy",
       clash,
     });
+    // fill the part in with red as it gets hurt
+    tintPart(part.mesh, 1 - part.hp / part.max);
     if (part.hp === 0 && part.cell.id !== "core") {
-      // destroyed: it breaks away, and anything only held on through it falls too
+      // destroyed: it breaks away (crumbling, see moveDebris), and anything only held on through it falls too
       this.detach(rover, part);
+      const d = this.debris[this.debris.length - 1];
+      if (d) {
+        d.shrink = BREAK_TIME;
+        d.scale = d.mesh.scale.x;
+        d.time = Math.min(d.time, BREAK_TIME);
+      }
       this.dropLoose(rover);
     } else if (bondStress > 0) this.stress(rover, part, bondStress);
     return real;
@@ -935,6 +976,13 @@ export class Match {
           q = d.body.rotation();
         d.mesh.position.set(a.x, a.y, a.z);
         d.mesh.quaternion.set(q.x, q.y, q.z, q.w);
+        if (d.shrink !== undefined) {
+          // crumble: a quick pop bigger, then shrink to nothing
+          d.shrink -= dt;
+          const t = 1 - Math.max(0, d.shrink) / BREAK_TIME,
+            k = t < 0.2 ? 1 + t * 0.6 : 1.12 * (1 - (t - 0.2) / 0.8);
+          d.mesh.scale.setScalar((d.scale || 1) * Math.max(0.001, k));
+        }
       }
     }
   }

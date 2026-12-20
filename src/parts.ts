@@ -33,8 +33,10 @@ export const WHEELS:Partial<Record<PartId,{radius:number;halfWidth:number}>>={
  * Each ray starts at `from` and runs forward `length`. Only what a ray actually touches takes damage.
  */
 export const TOOLS:Partial<Record<PartId,{rays:{from:[number,number,number];length:number}[]}>>={
- ram:{rays:[{from:[-.05,0,0],length:.92},{from:[-.05,.2,0],length:.9},{from:[-.05,-.2,0],length:.9},{from:[-.05,0,.28],length:.9},{from:[-.05,0,-.28],length:.9}]},
- drill:{rays:[{from:[-.1,0,0],length:1.05},{from:[-.1,.22,0],length:.75},{from:[-.1,-.22,0],length:.75}]},
+ // ram: one ray per toothpick, ending right at its sharp tip (x .73) — no hits from thin air
+ ram:{rays:[{from:[-.05,0,0],length:.8},{from:[-.05,.2,0],length:.8},{from:[-.05,-.2,0],length:.8},{from:[-.05,0,.28],length:.8},{from:[-.05,0,-.28],length:.8}]},
+ // drill: the centre ray reaches the tip; the side rays stop where the cone is still that wide
+ drill:{rays:[{from:[-.1,0,0],length:1.04},{from:[-.1,.22,0],length:.45},{from:[-.1,-.22,0],length:.45}]},
  saw:{rays:[{from:[.2,0,0],length:.62},{from:[.2,.32,0],length:.5},{from:[.2,-.32,0],length:.5}]}
 };
 
@@ -95,12 +97,16 @@ const BUILD:Record<PartId,(g:T.Group,c:number)=>void>={
   for(const a of [-e,e])for(const b of [-e,e]){box(g,0,a,b,L,s,s,c);box(g,a,0,b,s,L,s,c);box(g,a,b,0,s,s,L,c)}
   for(const z of [-e,e]){const d1=box(g,0,0,z,1.12,.1,.05,0xe6bd84);d1.rotation.z=Math.PI/4;const d2=box(g,0,0,z,1.12,.1,.05,0xe6bd84);d2.rotation.z=-Math.PI/4}
  },
- cap:(g,c)=>{ // bottle-cap wheel, centred on its axle
-  axleStub(g);
-  cyl(g,0,0,0,.52,WHEELS.cap!.halfWidth*2,c,'z',.3);
-  for(let i=0;i<20;i++){const a=i*Math.PI/10,t=box(g,Math.cos(a)*.55,Math.sin(a)*.55,0,.1,.09,.3,0xb73a2c,.3);t.rotation.z=a}
-  for(const z of [-.165,.165])cyl(g,0,0,z,.38,.02,0xf07558,'z',.3);
-  for(const z of [-.18,.18])cyl(g,0,0,z,.12,.03,0xd7d6c4,'z',.6);
+ cap:(g,c)=>{ // bottle-cap wheel: a flat metal cap with a fine crimped (fluted) skirt, printed top facing out
+  axleStub(g);const w=WHEELS.cap!.halfWidth*2;
+  cyl(g,0,0,0,.555,w,c,'z',.55);                                     // the cap's metal skirt
+  for(let i=0;i<36;i++){const a=i*Math.PI/18;cyl(g,Math.cos(a)*.553,Math.sin(a)*.553,0,.026,w*.96,c,'z',.55)} // fine crimp ridges in the same metal, not gear teeth
+  for(const z of [-1,1]){const f=z*(w/2+.006);
+   cyl(g,0,0,f,.5,.012,0xe8e2d4,'z',.75);                             // shiny flat top
+   cyl(g,0,0,f+z*.004,.4,.008,c,'z',.4);                               // printed colour disc
+   cyl(g,0,0,f+z*.008,.26,.006,0xf6efe0,'z',.3);                       // light logo circle
+   for(let k=0;k<5;k++){const a=k*Math.PI*2/5+Math.PI/2,st=box(g,Math.cos(a)*.13,Math.sin(a)*.13,f+z*.011,.06,.16,.004,c,.3);st.rotation.z=a+Math.PI/2} // tiny star print
+   cyl(g,0,0,f+z*.013,.06,.006,0x8d989b,'z',.8)}                       // axle cap
  },
  tire:(g,c)=>{ // rubber tire with tread and a metal hub, centred on its axle
   axleStub(g);

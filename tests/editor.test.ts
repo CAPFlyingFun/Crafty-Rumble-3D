@@ -14,3 +14,15 @@ const distal:Cell={id:'wood',x:2,y:0,z:0};assert(!editPlan([core,sugar,distal],{
 assert(!editPlan([core,sugar,distal],{mode:'move',part:'wood',source:sugar,hit:up},allow).next);
 let removal=editPlan([core,sugar,distal],{mode:'remove',part:'wood',hit:{cell:distal,normal:east.normal}},allow);assert(removal.next);assert.equal(removal.next.length,2);
 console.log('PASS: direct face attachment in X/Y/Z, moving blocks, fixed replacement, inventory and connectivity validation, protected core');
+// v0.1.8: ghost placement (planAt) and the wheels-can't-touch rule
+import {planAt,wheelTouch} from '../src/editor';
+const base:Cell[]=[core,{id:'wood',x:1,y:0,z:0},{id:'cap',x:0,y:0,z:1}];
+assert(planAt(base,{x:1,y:0,z:1},'wood',allow).next,'ghost can place a block on an open, connected spot');
+assert(!planAt(base,{x:1,y:0,z:1},'cap',allow).next,'a wheel right next to another wheel is refused');
+assert(planAt(base,{x:1,y:0,z:-1},'cap',allow).next,'a wheel on the other side is fine');
+assert(!planAt(base,{x:5,y:0,z:0},'wood',allow).next,'a floating spot is refused');
+assert(!planAt(base,{x:1,y:0,z:0},'wood',allow).next,'an occupied spot is refused');
+assert.equal(planAt(base,{x:1,y:0,z:0},'drill',allow,'replace').next?.[1].id,'drill','replace swaps the block under the ghost');
+assert.equal(wheelTouch([...base,{id:'cap',x:1,y:0,z:1}],{x:1,y:0,z:1})!==null,true);
+assert(!editPlan(base,{mode:'place',part:'cap',hit:{cell:base[2],normal:{x:1,y:0,z:0}}},allow).next,'drag-drop also refuses touching wheels');
+console.log('PASS: ghost placement with X/Y/Z nudges, touching wheels refused');
