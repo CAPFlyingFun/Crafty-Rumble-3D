@@ -34,7 +34,7 @@ import {SIZE_CLASSES,SIZE_BY_ID,validateClass,classPlayable,DEFAULT_CLASS,type S
 import {initGraphics,getGraphics,setGraphics,onFps,perfFrame,averageFps,type QualitySetting} from './perf';
 import './style.css';
 
-const VERSION='v0.1.15';
+const VERSION='v0.1.16';
 const app=document.getElementById(import.meta.env.MODE==='inline'?'cr-inline-root-011':'app') as HTMLDivElement;
 const STORE='crafty-rumble-v0.1';
 
@@ -79,6 +79,32 @@ try{const raw=localStorage.getItem(STORE);if(raw){const up=upgradeSave(JSON.pars
 save=migrateProgress(save);ensureDaily(save,new Date());
 // ── end ai ──
 const persist=()=>{try{localStorage.setItem(STORE,JSON.stringify(save))}catch{}};
+// ───────────── Save slots (lead v0.1.16) ─────────────
+// The game you're playing always lives in STORE (so nothing else changes). The other slots are kept,
+// whole, under SLOTS_KEY. Switching slot = park the current game in its slot, load the other one into
+// STORE, reload. Graphics / sound / controls are phone settings and stay the same in every slot.
+const SLOTS_KEY='crafty-rumble-slots',SLOT_COUNT=3;
+interface SlotBook{active:number;saves:Record<string,FullSave|null>;played:Record<string,number>}
+function slotBook():SlotBook{try{const o=JSON.parse(localStorage.getItem(SLOTS_KEY)??'null');if(o&&Number.isInteger(o.active))return {active:o.active,saves:o.saves??{},played:o.played??{}}}catch{}
+ return {active:1,saves:{},played:{}}}
+function writeBook(b:SlotBook){try{localStorage.setItem(SLOTS_KEY,JSON.stringify(b));return true}catch{toast('Could not save on this device');return false}}
+/** Switch to slot n: park this game, then load (or start) the other one. */
+function switchSlot(n:number){const b=slotBook();if(n===b.active)return;
+ const target=b.saves[n]?upgradeSave(b.saves[n]):null;
+ if(!confirm(target?`Switch to Slot ${n}? Your current game stays safe in Slot ${b.active}.`:`Start a NEW game in Slot ${n}? Your current game stays safe in Slot ${b.active}.`))return;
+ b.saves[b.active]=save;b.played[b.active]=Date.now();
+ b.saves[n]=null;b.active=n;if(!writeBook(b))return;
+ try{if(target)localStorage.setItem(STORE,JSON.stringify(target));else localStorage.removeItem(STORE)}catch{return toast('Could not save on this device')}
+ location.reload()}
+/** Delete a parked slot (never the one you're playing). */
+function deleteSlot(n:number){const b=slotBook();if(n===b.active||!b.saves[n])return;
+ if(!confirm(`Delete Slot ${n}? This can't be undone. (Export its save code first if you might want it back.)`))return;
+ b.saves[n]=null;delete b.played[n];if(writeBook(b)){toast(`Slot ${n} deleted`);render()}}
+/** Reset the game you're playing back to a brand-new start (asks twice). */
+function resetAccount(){const b=slotBook();
+ if(!confirm(`Reset Slot ${b.active}? All coins, gems, trophies, parts and machines in this slot are deleted and you start over. This can't be undone.`))return;
+ if(!confirm('Are you really sure? Tip: Cancel, then "Export save code" first if you might want this game back.'))return;
+ try{localStorage.removeItem(STORE)}catch{}location.reload()}
 // ── ui: graphics settings (quality preset, glass blur, FPS badge) live in perf.ts with their own storage key.
 // The old save.quality ('auto'|'low'|'high') is only read once, to start from the player's earlier choice.
 initGraphics(save.quality);
@@ -271,9 +297,10 @@ addEventListener('resize',()=>requestAnimationFrame(frameInsets));
 // ───────────── Size classes (lead v0.1.12) ─────────────
 let sizePicker=false;
 // ───────────── Settings tabs (lead v0.1.15) ─────────────
-let settingsTab:'game'|'controls'|'sound'|'stats'|'about'='game';
+let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.16',['3 save slots: keep separate games and switch any time','Reset this slot (asks twice) in Settings → Saves']],
  ['v0.1.15',['Settings tabs: Game, Controls, Sound, Stats and About','Sound effects for every weapon, crash and K.O., plus music','Bigger or smaller battle buttons, left-handed layout, vibration','Your stats, and a Check for updates button']],
  ['v0.1.14',['Shop sorted by part type','Anthill Airways bugs walk and fly around the arena']],
  ['v0.1.13',['Smooth hills & digging arena (TCS density terrain)']],
@@ -281,6 +308,12 @@ const WHATS_NEW:[string,string[]][]=[
 ];
 function settingsBody(){const pr=getPrefs();
  const seg=(k:string,cur:string,opts:[string,string][])=>`<div class="seg">${opts.map(([v,l])=>`<button data-pref="${k}" data-val="${v}" class="${cur===v?'on':''}">${l}</button>`).join('')}</div>`;
+ if(settingsTab==='saves'){const b=slotBook(),ago=(t?:number)=>{if(!t)return '';const m=Math.round((Date.now()-t)/60000);return m<60?`${m} min ago`:m<1440?`${Math.round(m/60)} h ago`:`${Math.round(m/1440)} d ago`};
+  return `<div class="slots">${Array.from({length:SLOT_COUNT},(_,i)=>{const n=i+1,on=n===b.active,sv=on?save:b.saves[n];
+   return `<article class="slot-card ${on?'on':''} ${sv?'':'empty'}"><h4>Slot ${n}${on?' · playing':''}</h4>${sv?`<p>${ICON.trophy} <b>${fmt(sv.trophies)}</b> · 🪙 ${fmt(sv.credits)} · 💎 ${fmt(sv.gems)}</p><small>${fmt(sv.wins)} wins · ${fmt(sv.losses)} losses${on?'':` · ${ago(b.played[n])}`}</small>`:'<p>Empty</p><small>Start a new game here</small>'}
+    <div class="row-gap">${on?'':`<button class="btn ${sv?'green':'dark'} small" data-slot="${n}">${sv?'Play':'New game'}</button>`}${!on&&sv?`<button class="btn dark small" data-delslot="${n}" aria-label="Delete slot ${n}">Delete</button>`:''}</div></article>`}).join('')}</div>
+  <div class="settings-actions"><button class="btn dark small" data-act="exportSave">Export save code</button><button class="btn dark small" data-act="importSave">Import save code</button><button class="btn red small" data-act="resetAccount">Reset this slot</button></div>
+  <p class="small">Each slot is a whole separate game. Graphics, sound and controls stay the same in every slot.</p>`}
  if(settingsTab==='controls')return `<div class="settings-col wide"><h3>Battle buttons</h3>
   <div class="setting">Button size<small>drive, BOOST and TOOL</small>${seg('buttons',pr.buttons,[['small','Small'],['medium','Medium'],['large','Large']])}</div>
   <div class="setting">Layout<small>${pr.lefty?'drive on the right, TOOL on the left':'drive on the left, TOOL on the right'}</small>${seg('lefty',pr.lefty?'on':'off',[['off','Right-handed'],['on','Left-handed']])}</div>
@@ -401,7 +434,7 @@ function shop(){const upgrade=shopTab==='upgrades';return `<div class="screen sh
 // Every option is a <select> (big native picker on iPhone, easy to tap).
 function settingsModal(){const g=getGraphics(),onOff=(k:string,on:boolean)=>`<select data-setting="${k}"><option value="on" ${on?'selected':''}>On</option><option value="off" ${on?'':'selected'}>Off</option></select>`;
  return `<div class="modal-bg"><section class="modal card" role="dialog" aria-label="Settings"><div class="row-gap spread modal-head"><h2 class="lil">Settings</h2><button class="icon-btn" data-act="settings" aria-label="Close">✕</button></div>
- <div class="settings-tabs" ${saveMode?'hidden':''}>${([['game','Game'],['controls','Controls'],['sound','Sound'],['stats','Stats'],['about','About']] as const).map(([k,l])=>`<button data-stab="${k}" class="${settingsTab===k?'on':''}">${l}</button>`).join('')}</div>
+ <div class="settings-tabs" ${saveMode?'hidden':''}>${([['game','Game'],['saves','Saves'],['controls','Controls'],['sound','Sound'],['stats','Stats'],['about','About']] as const).map(([k,l])=>`<button data-stab="${k}" class="${settingsTab===k?'on':''}">${l}</button>`).join('')}</div>
  ${saveMode?savePanel():settingsTab!=='game'?settingsBody():''}<div class="settings-grid" ${saveMode||settingsTab!=='game'?'hidden':''}>
  <div class="settings-col"><h3>Game</h3>
  <label class="setting">Battle driving<select data-setting="drive"><option value="manual" ${driving()==='manual'?'selected':''}>Manual</option><option value="auto" ${driving()==='auto'?'selected':''}>Auto (AI drives)</option></select></label>
@@ -413,7 +446,7 @@ function settingsModal(){const g=getGraphics(),onOff=(k:string,on:boolean)=>`<se
  <label class="setting">Glass effects<small>blur behind panels</small>${onOff('glass',g.glass)}</label>
  <label class="setting">FPS counter<small>5-second average</small>${onOff('fps',g.fps)}</label></div>
  </div>
- <div class="settings-actions" ${saveMode||settingsTab!=='game'?'hidden':''}><button class="btn dark small" data-act="howto">How to play</button><button class="btn dark small" data-act="exportSave">Export save code</button><button class="btn dark small" data-act="importSave">Import save code</button></div>
+ <div class="settings-actions" ${saveMode||settingsTab!=='game'?'hidden':''}><button class="btn dark small" data-act="howto">How to play</button><button class="btn dark small" data-stab="saves">Save slots &amp; save codes</button></div>
  <div class="modal-foot"><p class="small ver-line">Version <b>${VERSION}</b></p><button class="btn green lil" data-act="settings">Done</button></div></section></div>`}
 
 // ───────────── First-time guide (ui v0.1.11) ─────────────
@@ -565,6 +598,8 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
  if(d.commander){save.commander=d.commander as CommanderId;persist();render();toast(commander().name+' is your commander');return}
  if(d.prog)return progAction(d.prog,d.arg);   // ── ai: chests / missions / daily / road ──
  if(d.size)return pickSize(d.size as SizeClassId); // lead v0.1.12
+ if(d.slot)return switchSlot(+d.slot); // lead v0.1.16
+ if(d.delslot)return deleteSlot(+d.delslot);
  if(d.stab){settingsTab=d.stab as typeof settingsTab;saveMode=null;render();return} // lead v0.1.15
  if(d.pref){const v=d.val!;if(d.pref==='buttons')setPref('buttons',v as 'small'|'medium'|'large');else if(d.pref==='lefty')setPref('lefty',v==='on');else if(d.pref==='vibrate'){setPref('vibrate',v==='on');if(v==='on')buzz(40)}render();return}
  if(d.edit){setEdit(d.edit as EditorMode);return}
@@ -576,8 +611,9 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
   case'howto':settings=false;if(match)match.paused=false;save.guide=0;persist();if(page==='arena')leave('home');page='home';render();break;
   case'exportSave':exportSave();break;
   case'importSave':importSave();break;
-  case'saveBack':saveMode=null;render();break;
+  case'saveBack':saveMode=null;settingsTab='saves';render();break;
   case'checkUpdate':checkUpdate();break; // lead v0.1.15
+  case'resetAccount':resetAccount();break; // lead v0.1.16
   case'copySave':copySave();break;case'pasteSave':pasteSave();break;case'loadSave':loadSave();break; // lead v0.1.12
   case'reload':location.reload();break;
   case'closeUp':upCard=null;render();break;

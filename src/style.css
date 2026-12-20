@@ -651,3 +651,12 @@ body.lefty .pad.right{right:auto;left:var(--sl);flex-direction:row-reverse}
 body.lefty[data-buttons] .pad.left{transform-origin:bottom right}
 body.lefty[data-buttons] .pad.right{transform-origin:bottom left}
 body.lefty .ai-pill{left:auto;right:var(--sr)}
+/* ── lead (v0.1.16): save slots ── */
+.slots{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.slot-card{background:var(--glass-strong,#1E2A44);border:1px solid var(--glass-edge,#ffffff22);border-radius:14px;padding:8px 10px;display:flex;flex-direction:column;gap:3px}
+.slot-card.on{border-color:#7ee07a;box-shadow:0 0 0 1px #7ee07a inset}
+.slot-card h4{margin:0;font-size:15px}.slot-card.on h4{color:#7ee07a}
+.slot-card p{margin:0;font-weight:800;display:flex;align-items:center;gap:4px;flex-wrap:wrap}.slot-card p svg{width:16px;height:16px}
+.slot-card small{opacity:.75;font-size:12px}
+.slot-card.empty p{opacity:.7}
+.slot-card .row-gap{margin-top:auto;padding-top:4px}.slot-card .btn.small{height:38px;flex:1}
