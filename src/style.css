@@ -596,3 +596,13 @@ body.dragging-part{cursor:grabbing}
 .results>.btn{animation-delay:.7s}
 @keyframes rowIn{from{opacity:0;transform:translateY(10px)}}
 @media (prefers-reduced-motion:reduce){.results>*,.reward-list>*{animation:none}}
+/* ── lead (v0.1.12): machine size picker ── */
+.size-chip{min-width:72px}
+.size-list{display:flex;flex-direction:column;gap:6px}
+.size-row{display:grid;grid-template-columns:88px 1fr auto;align-items:center;gap:10px;text-align:left;padding:8px 12px;border-radius:14px;
+ background:var(--glass-strong);border:1px solid var(--glass-edge);color:inherit;font:inherit;min-height:44px}
+.size-row b{font-family:'Exo 2',sans-serif;font-size:16px}
+.size-row small{opacity:.8;font-size:12px;line-height:1.25}
+.size-row em{font-style:normal;font-weight:800;font-size:12px;color:var(--accent,#ffc48a);white-space:nowrap}
+.size-row.on{border-color:#7ee07a;box-shadow:0 0 0 1px #7ee07a inset}.size-row.on em{color:#7ee07a}
+.size-row.locked{opacity:.55}

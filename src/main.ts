@@ -13,7 +13,7 @@ import * as R from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
 import { setAISalt, setStyle } from './ai';
 // ── ai: rival roster + progression (src/rivals.ts, src/progression.ts, src/progress-ui.ts) ──
-import {matchRival,practiceRival,setupRival,machinePower,RIVALS,type RivalSetup} from './rivals';
+import {matchRival,practiceRival,setupRival,machinePower,RIVALS,RIVAL_BY_ID,type RivalSetup} from './rivals';
 import {TROPHY_NEED,migrateProgress,applyMatch,ensureDaily,openChest,PRACTICE_COINS,rerollChest,collectChest,claimMission,claimMissionBonus,dealsFor,buyDeal,dayKey,addMission,commanderLevel,type ProgressFields,type Chest} from './progression';
 import {chestSlots,sheetHTML,resultRows,missionsReady,badge,powerTag,type Sheet} from './progress-ui';
 // ── end ai ──
@@ -25,11 +25,13 @@ import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
 // ── env: experimental hills arena toggle ──
 import {hillsEnabled,setHillsEnabled} from './environment/hills';
+// ── lead (v0.1.12): machine size classes (Micro / Small playable; Medium+ coming soon) ──
+import {SIZE_CLASSES,SIZE_BY_ID,validateClass,classPlayable,DEFAULT_CLASS,type SizeClassId} from './sizeclass';
 // ── end env ──
 import {initGraphics,getGraphics,setGraphics,onFps,perfFrame,averageFps,type QualitySetting} from './perf';
 import './style.css';
 
-const VERSION='v0.1.11';
+const VERSION='v0.1.12';
 const app=document.getElementById(import.meta.env.MODE==='inline'?'cr-inline-root-011':'app') as HTMLDivElement;
 const STORE='crafty-rumble-v0.1';
 
@@ -48,7 +50,9 @@ type CommanderId=typeof COMMANDERS[number]['id'];
 // ── ai: chests have kinds (wood/silver/gold); v0.1.11 progression fields (streak, missions, shards …) ──
 interface FullSave extends Save,ProgressFields {gems:number;trophies:number;chests:Chest[];commander:CommanderId;
   /** ui v0.1.11: first-time guide — index of the next tip to show; GUIDE_DONE once finished or skipped */
-  guide?:number}
+  guide?:number;
+  /** lead v0.1.12: the machine's size class (older saves: Small, today's game) */
+  sizeClass?:SizeClassId}
 const freshSave=():FullSave=>migrateProgress({...fresh(),gems:0,trophies:0,chests:[] as Chest[],commander:'rusty' as CommanderId});
 let save:FullSave=freshSave();
 try{collisionDebug.show=localStorage.getItem('crafty-rumble-debug-colliders')==='on'}catch{}
@@ -259,6 +263,23 @@ function frameInsets(){if(!view||!canvas.isConnected)return;const c=canvas.getBo
  view.setInsets(l,t,r,b)}
 addEventListener('resize',()=>requestAnimationFrame(frameInsets));
 // ── end ui ──
+// ───────────── Size classes (lead v0.1.12) ─────────────
+let sizePicker=false;
+const cls=():SizeClassId=>save.sizeClass??DEFAULT_CLASS;
+/** The class's own rule for a layout (Small = today's rules, nothing extra). */
+const classIssue=(cells:Cell[])=>cls()==='small'?null:validateClass(cells,cls());
+function sizeChip(){const c=SIZE_BY_ID[cls()],n=blueprint().length;
+ return `<button class="btn dark small size-chip" data-act="sizeClass" aria-label="Machine size class">${c.name}${cls()==='micro'?` · ${n}/${c.maxBlocks}`:''}</button>`}
+function sizeModal(){return `<div class="modal-bg"><section class="modal card size-modal" role="dialog" aria-label="Machine size"><div class="row-gap spread modal-head"><h2 class="lil">Machine size</h2><button class="icon-btn" data-act="sizeClass" aria-label="Close">✕</button></div>
+ <div class="size-list">${SIZE_CLASSES.map(c=>{const on=c.id===cls(),ok=classPlayable(c.id,save.trophies),soon=c.comingSoon;
+  return `<button class="size-row ${on?'on':''} ${ok?'':'locked'}" data-size="${c.id}"><b>${c.name}</b><small>${c.blurb}</small><em>${on?'✓ Selected':soon?'Coming soon':ok?'Pick':`${ICON.trophy}${fmt(c.trophies)}`}</em></button>`}).join('')}</div>
+ <p class="small">Battles match you with rivals of the same size.</p></section></div>`}
+function pickSize(id:SizeClassId){const c=SIZE_BY_ID[id];
+ if(c.comingSoon)return toast(`${c.name} machines are coming soon!`);
+ if(!classPlayable(id,save.trophies))return toast(`${c.name} unlocks at ${fmt(c.trophies)} trophies`);
+ const err=id==='small'?null:validateClass(blueprint(),id);
+ if(err)return toast(`Your machine doesn't fit: ${err}`);
+ save.sizeClass=id;persist();sizePicker=false;editor?.reset();render();toast(`${c.name} machine selected`)}
 function garage(){const s=buildTotals(blueprint()),c=commander();return `<div class="screen garage">
  <div class="topbar">
   <div class="row-gap"><button class="icon-btn" data-page="home" aria-label="Back to home">${ICON.back}</button><h1 class="lil">Workshop</h1>${sandbox?'<span class="tag">Sandbox</span>':''}</div>
@@ -276,7 +297,7 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
   <div class="scene" id="canvasMount"></div>
   <div class="view-tools"><button class="icon-btn" data-act="rotate" aria-label="Rotate view">${ICON.rotate}</button><button class="icon-btn" data-act="homeView" aria-label="Reset camera">${ICON.house}</button></div>
   ${fpsBadge()}
-  <div class="bp-tools"><button class="btn dark small" data-act="resetBlueprint">Reset</button>${save.build==='Free'?'<button class="btn dark small" data-act="clear">Core only</button>':''}</div>
+  <div class="bp-tools">${sizeChip()}<button class="btn dark small" data-act="resetBlueprint">Reset</button>${save.build==='Free'?'<button class="btn dark small" data-act="clear">Core only</button>':''}</div>
   <div class="gizmo" id="gizmo" aria-label="View axes: tap X, Y or Z to look along it"></div>
   <div class="ghost-panel ${editor?.pending?'on':''}" id="ghostPanel">${ghostPanel()}</div>
   <div class="build-bar">
@@ -285,7 +306,7 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
    <button class="btn green lil test-btn" data-act="test" ${!readyPhysics||!!ready(blueprint())?'disabled':''}>Test drive</button>
   </div>
  </section>
- ${settings?settingsModal():''}
+ ${settings?settingsModal():''}${sizePicker?sizeModal():''}
  ${upCard&&!settings?upgradeCard(upCard):''}
 </div>`}
 
@@ -419,7 +440,7 @@ function setEdit(mode:EditorMode){editMode=mode;editor?.reset();render()}
 // ───────────── Actions ─────────────
 function buy(id:PartId){const p=BY_ID[id];if(!p||!available(id)||save.credits<p.price)return;save.credits-=p.price;save.inventory[id]=owned(id)+1;persist();toast(p.name+' purchased');render()}
 function upgrade(id:PartId){const p=BY_ID[id],lv=save.levels[id]||1,cost=Math.max(20,p.price)*lv;if(owned(id)&&available(id)&&lv<10&&save.credits>=cost){save.credits-=cost;save.levels[id]=lv+1;addMission(save,'upgrade',1,new Date());persist();render();toast(p.name+' upgraded to LV '+(lv+1))}}
-function start(test=false,practiceRun=false){editor?.reset();if(!readyPhysics||!view)return toast('Physics or graphics are not available');const err=ready(blueprint());if(err)return toast(err);
+function start(test=false,practiceRun=false){editor?.reset();if(!readyPhysics||!view)return toast('Physics or graphics are not available');const err=ready(blueprint())||classIssue(blueprint());if(err)return toast(err); // lead v0.1.12: + size class
  held.clear();testDrive=test;lastRewards=null;setAISalt(Date.now()%100000);koShown=false;dmgSeen=new WeakSet();dmgBucket={};// ── ai: pick a named rival from the roster by TROPHIES (sandbox: any rival; test drive: the classic starter) ──
  // Practice: an easy rival at LV 1 for a small, sure coin payout (no trophies at stake).
  rival=null;practice=practiceRun&&!sandbox&&!test;
@@ -427,6 +448,10 @@ function start(test=false,practiceRun=false){editor?.reset();if(!readyPhysics||!
  else{const seed=save.battles+Date.now()%997,me={cells:blueprint(),levels:save.levels};
   // real battles: matchmaking by POWER (±15%) inside your trophy band; sandbox: any rival; practice: an easy one
   rival=sandbox?setupRival(RIVALS[Math.floor(Math.random()*RIVALS.length)],save.trophies,me):practice?setupRival(practiceRival(save.trophies,seed),save.trophies,me,true):matchRival(save.trophies,seed,save.recentRivals,save.lossStreak,me);
+  // lead (v0.1.12): Micro machines only meet rivals that are Micro too (try other draws, then the starter-sized Sugar Rush)
+  if(cls()==='micro'&&validateClass(rival.cells,'micro')){
+   for(let k=1;k<=12&&validateClass(rival.cells,'micro');k++)rival=matchRival(save.trophies,seed+k*31,save.recentRivals,save.lossStreak,me);
+   if(validateClass(rival.cells,'micro'))rival=setupRival(RIVAL_BY_ID['sugar-rush'],save.trophies,me)}
   rival.playerPower=machinePower(me.cells,me.levels);
   match=new Match(blueprint(),save.levels,1,rival.cells,rival.levels);setStyle(match.enemy,rival.style)}
  // ── end ai ──
@@ -477,10 +502,12 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
  if(d.shop){shopTab=d.shop as typeof shopTab;render();return}
  if(d.commander){save.commander=d.commander as CommanderId;persist();render();toast(commander().name+' is your commander');return}
  if(d.prog)return progAction(d.prog,d.arg);   // ── ai: chests / missions / daily / road ──
+ if(d.size)return pickSize(d.size as SizeClassId); // lead v0.1.12
  if(d.edit){setEdit(d.edit as EditorMode);return}
  if(d.build){save.build=d.build as Save['build'];if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);editMode=save.build==='Fixed'?'replace':'place';editor?.reset();persist();render();return}
  if(d.mode){save.mode.landscape=d.mode as 'auto'|'manual';if(match){match.auto=driving()==='auto';match.input={drive:0,tool:false,boost:false}}held.clear();persist();render();return}
  switch(d.act){
+  case'sizeClass':sizePicker=!sizePicker;render();break; // lead v0.1.12
   case'settings':settings=!settings;if(match){match.paused=settings;match.input={drive:0,tool:false,boost:false}}render();break;
   case'howto':settings=false;if(match)match.paused=false;save.guide=0;persist();if(page==='arena')leave('home');page='home';render();break;
   case'exportSave':exportSave();break;
@@ -657,6 +684,7 @@ async function init(){
    hint:msg=>{const el=$('editorHint');if(el)el.textContent=msg},
    orbit:(dx,dy)=>{viewGoal=null;if(view){view.yaw+=dx*.012;view.pitch=Math.max(-.3,Math.min(1.35,view.pitch+dy*.009))}},
    pendingChanged:()=>syncGhostPanel(),
+   extra:next=>classIssue(next), // lead v0.1.12: Micro's 10-part budget, build space and banned parts
    why:id=>!available(id)?`${BY_ID[id].name} is locked: reach ${fmt(TROPHY_NEED[BY_ID[id].unlock]??0)} 🏆 on the Trophy Road.`:`You have no ${BY_ID[id].name} left. Buy one in the Shop (${fmt(BY_ID[id].price)} 🪙).`,
    zoom:factor=>{if(view)view.zoom=Math.max(.45,Math.min(2.3,view.zoom*factor))},active:()=>page==='garage'&&!settings});
   view.setBlueprint(blueprint());
