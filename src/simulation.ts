@@ -35,7 +35,18 @@ import {
   RAM_KNOCKBACK,
   isTool,
   type HitMark,
+  lightBonus,
+  MAX_PROJECTILES,
+  MAX_LAUNCH,
+  SLAM_DAMAGE,
+  SLAM_MIN_SPEED,
+  SLAM_BOND_FACTOR,
 } from "./combat";
+// ── weapons: weapon behaviours + effect events (v0.1.11) ──
+import { WEAPONS, type WeaponFx } from "./weapons/defs";
+import { pushFx, type FxEvent } from "./fx/events";
+import { hitLuck, luck } from "./weapons/luck";
+// ── end weapons ──
 import { think } from "./ai";
 export const MATCH_SECONDS = 120,
   STEP = 1 / 60;
@@ -58,7 +69,37 @@ interface Live {
   joint?: R.RevoluteImpulseJoint;
   /** …and the group that holds its mesh + outline and follows the wheel body every frame. */
   holder?: T.Group;
+  /** Weapons (v0.1.11): seconds since this weapon last landed a hit (drives the stapler / flipper swing). */
+  swing?: number;
+  /** Weapons (v0.1.11): a beam's own wobble phase (picked by luck, so two beams never sweep in step). */
+  phase?: number;
 }
+// ── weapons: things in flight and beams (v0.1.11) ──
+/** A projectile (rubber band) in flight. Simple custom motion: no physics body, a ray each step. */
+export interface Projectile {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  /** seconds left before it drops out of the air */
+  life: number;
+  gravity: number;
+  atk: number;
+  owner: Rover;
+  target: Rover;
+  style: WeaponFx;
+}
+/** A beam drawn this step (magnifier): from the lens to where it stops. `hit` = it touched the rival. */
+export interface Beam {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  z: number;
+  hit: boolean;
+}
+// ── end weapons ──
 interface Debris {
   body: R.RigidBody;
   mesh: T.Group;
@@ -180,6 +221,14 @@ export class Rover {
   /** How long the machine has been tipped over (seconds), and whether it is currently self-righting. */
   tipped = 0;
   righting = false;
+  // ── weapons: sticky tape (v0.1.11) — seconds left gummed up, and the drive share it keeps meanwhile ──
+  sticky = 0;
+  stickyFactor = 1;
+  stickyWeapon = 1;
+  /** Flipper: seconds since this machine was flung (0 = not flying), and the fastest it fell meanwhile. */
+  flung = 0;
+  fall = 0;
+  // ── end weapons ──
   constructor(
     public world: R.World,
     cells: Cell[],
@@ -369,19 +418,24 @@ export class Rover {
       wheels.length + tracks.length > 0;
     const drive = canDrive ? Math.max(-1, Math.min(1, input.drive)) : 0;
     const boost = drive !== 0 && input.boost;
+    // ── weapons: taped up? Wheels turn slower and push weaker until the tape wears off ──
+    const gum = this.sticky > 0 ? this.stickyFactor : 1;
+    this.sticky = Math.max(0, this.sticky - dt);
+    // ── end weapons ──
     // Total motor Power, shared out between the driven wheels as a maximum torque each.
     const power = motors.reduce(
       (s, m) => s + stat(m.cell.id, "power", DEFAULT_POWER),
       0,
     );
     const torque = wheels.length
-      ? (power * TORQUE_PER_POWER) / wheels.length
+      ? (power * TORQUE_PER_POWER * gum) / wheels.length
       : 0;
     for (const w of wheels) {
       const r = WHEELS[w.cell.id]!.radius * CELL;
       const top =
         stat(w.cell.id, "topSpeed", DEFAULT_TOP_SPEED[w.cell.id] ?? 3) *
-        (boost ? BOOST_SPEED : 1);
+        (boost ? BOOST_SPEED : 1) *
+        gum;
       // Rolling to +x means turning clockwise seen from the camera (negative spin around z).
       // Wheel spin speed (radians/s) = ground speed / radius.
       const target = (-drive * top) / r;
@@ -421,7 +475,7 @@ export class Rover {
     // Machines with only tracks (no round wheels) push with a force at the chassis, limited by grip.
     if (!wheels.length && tracks.length && drive !== 0) {
       const top =
-        stat(tracks[0].cell.id, "topSpeed", 2.6) * (boost ? BOOST_SPEED : 1);
+        stat(tracks[0].cell.id, "topSpeed", 2.6) * (boost ? BOOST_SPEED : 1) * gum;
       const vx = this.body.linvel().x,
         push =
           Math.max(-1, Math.min(1, (drive * top - vx) * 2)) *
@@ -473,22 +527,52 @@ export class Rover {
           r = part.wheelBody.rotation();
         part.holder.position.set(w.x, w.y, w.z);
         part.holder.quaternion.set(r.x, r.y, r.z, r.w);
-      } else if (part.cell.id === "drill" || part.cell.id === "saw") {
+      } else if (WEAPONS[part.cell.id]?.spin) {
         // Tools spin the whole battle: SPIN_TURNS_PER_ATK full turns per second for each point of ATK
-        // (Joshua's rule: ATK 3 = 3 turns/s), so an upgraded tool visibly spins faster.
-        const rotor = part.mesh.getObjectByName("rotor");
+        // (Joshua's rule: ATK 3 = 1 turn/s), so an upgraded tool visibly spins faster.
+        // v0.1.11: which axis and which way comes from the weapon's spec (weapons/defs.ts):
+        // drill & whisk turn around x (the flutes travel back toward the mount),
+        // saw turns around z with its front edge running DOWN into whatever it cuts.
+        const rotor = part.mesh.getObjectByName("rotor"),
+          spin = WEAPONS[part.cell.id]!.spin!;
         if (rotor) {
           const atk = partStats(part.cell.id, this.levels[part.cell.id] || 1).atk,
-            turn = Math.PI * 2 * atk * SPIN_TURNS_PER_ATK * dt;
-          // drill: the spiral flutes travel back toward the mount (it bores forward);
-          // saw: the front edge runs DOWN into whatever it cuts (seen from the camera, clockwise for you)
-          if (part.cell.id === "drill") rotor.rotation.x = (rotor.rotation.x + turn) % (Math.PI * 2);
-          else rotor.rotation.z = (rotor.rotation.z - turn) % (Math.PI * 2);
+            turn = Math.PI * 2 * atk * SPIN_TURNS_PER_ATK * dt * spin.sign;
+          rotor.rotation[spin.axis] = (rotor.rotation[spin.axis] + turn) % (Math.PI * 2);
         }
       }
+      // ── weapons: swinging weapons (v0.1.11) ──
+      // The stapler's jaw and the flipper's paddle are an 'arm' that moves each time the weapon lands a hit.
+      const arm = WEAPONS[part.cell.id]?.kind === "smash" || WEAPONS[part.cell.id]?.kind === "flipper"
+        ? part.mesh.getObjectByName("arm")
+        : undefined;
+      if (arm) {
+        part.swing = (part.swing ?? 9) + dt;
+        const t = part.swing;
+        if (WEAPONS[part.cell.id]!.kind === "smash")
+          // stapler: rests open (jaw up), CHOMPS shut in 0.06 s, then slowly opens again for the next bite
+          arm.rotation.z = t < 0.06 ? 0.38 * (1 - t / 0.06) : 0.38 * Math.min(1, (t - 0.06) / 0.9);
+        else
+          // flipper: rests flat, SNAPS up in 0.05 s, holds a moment, then lowers
+          arm.rotation.z = t < 0.05 ? 0.9 * (t / 0.05) : t < 0.25 ? 0.9 : 0.9 * Math.max(0, 1 - (t - 0.25) / 0.35);
+      }
+      // ── end weapons ──
     }
   }
 }
+// ── weapons: aiming a lobbed projectile ──
+/**
+ * Launch angle (radians above level) for a projectile at `speed` with gravity `g` to land on a point
+ * `dx` ahead (either way) and `dy` up. Uses the LOW arc (the faster, flatter one). Out of range → 45°.
+ */
+export function lobAngle(dx: number, dy: number, speed: number, g: number) {
+  const x = Math.abs(dx),
+    v2 = speed * speed,
+    root = v2 * v2 - g * (g * x * x + 2 * dy * v2);
+  if (root < 0 || x < 1e-3) return Math.PI / 4;
+  return Math.atan((v2 - Math.sqrt(root)) / (g * x));
+}
+// ── end weapons ──
 export class Match {
   world = new R.World({ x: 0, y: -9.81, z: 0 });
   terrain: Terrain;
@@ -528,6 +612,18 @@ export class Match {
   levels = new Map<Rover, Partial<Record<PartId, number>>>();
   /** Collects the physics engine's "these two colliders pushed hard on each other" reports each step. */
   events = new R.EventQueue(true);
+  // ── weapons: v0.1.11 ──
+  /** Effect notes for the renderer (sparks, chips, dust…). The view empties this list every frame. */
+  fx: FxEvent[] = [];
+  /** Rubber bands (and future projectiles) in flight. */
+  projectiles: Projectile[] = [];
+  /** Beams being fired this step (magnifier), for drawing. Cleared at the start of every step. */
+  beams: Beam[] = [];
+  /** Style of the weapon whose hit is being applied right now (so damage() can tag its effect). */
+  private fxStyle: WeaponFx | "crash" | undefined;
+  /** Step counter for the fair strike order (see tick). */
+  private turn = 0;
+  // ── end weapons ──
   constructor(
     cells: Cell[],
     levels: Partial<Record<PartId, number>>,
@@ -571,6 +667,16 @@ export class Match {
   }
   detach(rover: Rover, part: Live) {
     if (!part.active) return;
+    // ── weapons: a part coming off throws chips in its own colour ──
+    {
+      const at = rover.position(part);
+      pushFx(this.fx, {
+        kind: "break", x: at.x, y: at.y, z: at.z,
+        dir: Math.sign(rover.x - (rover === this.player ? this.enemy : this.player).x) || 1,
+        power: part.hp > 0 ? 0.5 : 1, color: BY_ID[part.cell.id].color,
+      });
+    }
+    // ── end weapons ──
     if (part.wheelBody) {
       // A wheel is already its own body: just cut its hinge and let it roll away as debris.
       part.active = false;
@@ -691,9 +797,16 @@ export class Match {
    * Hurt one part. `dmg` is the raw damage; the part's defense blocks its share first
    * (e.g. soda-can armor blocks 30%). Returns the damage that really got through.
    */
-  damage(rover: Rover, part: Live, dmg: number, bondStress = 0, clash = false) {
+  damage(
+    rover: Rover,
+    part: Live,
+    dmg: number,
+    bondStress = 0,
+    clash = false,
+    armorPierce = 0,
+  ) {
     if (!part.active || !(dmg > 0)) return 0;
-    const real = Math.min(part.hp, afterDefense(part.cell.id, dmg));
+    const real = Math.min(part.hp, afterDefense(part.cell.id, dmg, armorPierce));
     part.hp = Math.max(0, part.hp - real);
     this.damageEvents++;
     this.lastHit = 0.14;
@@ -708,6 +821,14 @@ export class Match {
       who: rover === this.player ? "player" : "enemy",
       clash,
     });
+    // ── weapons: effect note (sparks / chips) for the renderer ──
+    pushFx(this.fx, {
+      kind: this.fxStyle === "crash" ? "crash" : clash ? "clash" : "hit",
+      x: this.hitPoint.x, y: this.hitPoint.y, z: this.hitPoint.z,
+      dir: Math.sign(rover.x - (rover === this.player ? this.enemy : this.player).x) || 1,
+      power: real, color: BY_ID[part.cell.id].color, style: this.fxStyle,
+    });
+    // ── end weapons ──
     // fill the part in with red as it gets hurt
     tintPart(part.mesh, 1 - part.hp / part.max);
     if (part.hp === 0 && part.cell.id !== "core") {
@@ -725,15 +846,24 @@ export class Match {
   }
 
   /**
-   * Tool damage (v0.1.7): each tool casts its damage rays (TOOLS in parts.ts) forward from its real tip.
-   * Only a part that a ray actually touches takes damage. A ray that reaches the ground first digs instead.
-   * A tool lands one hit of ATK damage, then waits 1 / hitsPerSec seconds before it can hit again.
+   * Weapon attacks (v0.1.7 rules, v0.1.11 weapon kinds).
+   *
+   * Ray weapons (melee / spin / smash / flipper): each weapon casts its damage rays (TOOLS in parts.ts)
+   * forward from its real tip. Only a part that a ray actually touches takes damage. A ray that reaches
+   * the ground first digs instead (drill, saw). A weapon lands one hit of ATK damage, then waits
+   * 1 / hitsPerSec seconds before it can hit again. What a hit DOES besides damage (shove, launch, tape…)
+   * comes from the weapon's spec in weapons/defs.ts.
+   *
+   * Projectile weapons fire a band every 1 / hitsPerSec s while switched on (moveProjectiles flies it).
+   * Beam weapons hit the first rival part along a long straight line.
    */
   strike(attacker: Rover, target: Rover, dt: number) {
     // hit timers count down even while the tool is off, so a tool is ready the moment it touches
+    // (weapons v0.1.11: a machine gummed up by tape reloads slower)
+    const reload = attacker.sticky > 0 ? attacker.stickyWeapon : 1;
     for (const tool of attacker.parts) {
       const left = this.toolTimers.get(tool);
-      if (left) this.toolTimers.set(tool, Math.max(0, left - dt));
+      if (left) this.toolTimers.set(tool, Math.max(0, left - dt * reload));
     }
     if (!attacker.toolActive) return;
     const q = attacker.body.rotation(),
@@ -745,27 +875,91 @@ export class Match {
     // excluding the main body is not enough: also skip every collider whose owner is the attacker.
     const notMine = (c: R.Collider) =>
       this.owner.get(c.handle)?.rover !== attacker;
+    /** Where a ray offset (cell units, for a machine facing +x) sits in the world, for this weapon part. */
+    const worldPoint = (tool: Live, from: [number, number, number]) =>
+      new T.Vector3(from[0] * attacker.facing, from[1], from[2] * attacker.facing)
+        .multiplyScalar(CELL)
+        .add(tool.mesh.position)
+        .applyQuaternion(turn)
+        .add(at);
     for (const tool of attacker.active) {
       const spec = TOOLS[tool.cell.id],
+        w = WEAPONS[tool.cell.id],
         stat = toolStats(
           tool.cell.id,
           this.levels.get(attacker)?.[tool.cell.id] || 1,
         );
-      if (!stat.atk || !spec) continue;
-      const hitParts = new Set<Live>(),
+      if (!stat.atk || !spec || !w) continue;
+      const ready = !(this.toolTimers.get(tool)! > 0);
+
+      // ── projectile (rubber-band shooter): fire one band when ready ──
+      if (w.kind === "projectile") {
+        if (ready && w.projectile && this.projectiles.length < MAX_PROJECTILES) {
+          const muzzle = worldPoint(tool, spec.rays[0].from),
+            p = w.projectile,
+            g = 9.81 * p.gravity,
+            aim = target.body.translation(),
+            // lob: the low arc that lands a little above the rival's core, with ±0.08 rad of wobble
+            angle = lobAngle(aim.x - muzzle.x, aim.y + 0.2 - muzzle.y, p.speed, g) + (hitLuck() - 1) * 0.8;
+          this.projectiles.push({
+            x: muzzle.x, y: muzzle.y, z: muzzle.z,
+            vx: Math.cos(angle) * p.speed * Math.sign(aim.x - muzzle.x || attacker.facing),
+            vy: Math.sin(angle) * p.speed,
+            life: p.life, gravity: p.gravity, atk: stat.atk,
+            owner: attacker, target, style: w.fx,
+          });
+          pushFx(this.fx, { kind: "shoot", x: muzzle.x, y: muzzle.y, z: muzzle.z, dir: Math.sign(forward.x) || 1, power: 0.6, color: BY_ID[tool.cell.id].color, style: w.fx });
+          attacker.energy = Math.max(0, attacker.energy - stat.energyPerHit);
+          this.toolTimers.set(tool, stat.interval);
+          tool.swing = 0;
+        }
+        continue;
+      }
+
+      // ── beam (magnifier): one long ray from the lens; hits the first rival part in line ──
+      if (w.kind === "beam") {
+        const from = worldPoint(tool, spec.rays[0].from),
+          len = w.beam ?? 3,
+          // aim at the rival's core, wobbling up and down (sweep); never more than ~50° off our nose
+          core = target.body.translation(),
+          side = Math.sign(core.x - from.x) || attacker.facing,
+          tilt = Math.max(-0.9, Math.min(0.9, Math.atan2(core.y - from.y, Math.abs(core.x - from.x)))) +
+            (w.sweep ?? 0) * Math.sin(this.elapsed * 2.3 + (tool.phase ??= luck() * Math.PI * 2)),
+          ray = new T.Vector3(Math.cos(tilt) * side, Math.sin(tilt), 0),
+          hit = this.world.castRay(
+            new R.Ray(from, ray), len, true,
+            undefined, undefined, undefined, attacker.body,
+            // the beam passes through loose debris; it stops at the rival or the ground
+            (c: R.Collider) => notMine(c) && (this.owner.has(c.handle) || this.terrain.bodies.includes(c)),
+          );
+        const dist = hit ? hit.timeOfImpact : len,
+          owner = hit && this.owner.get(hit.collider.handle),
+          onTarget = !!owner && owner.rover === target && owner.part.active;
+        this.beams.push({
+          x1: from.x, y1: from.y, z: from.z,
+          x2: from.x + ray.x * dist, y2: from.y + ray.y * dist,
+          hit: onTarget,
+        });
+        if (onTarget && ready) {
+          const clash = isTool(owner!.part.cell.id),
+            amount = stat.atk * (clash ? CLASH_FACTOR : 1) * hitLuck();
+          this.fxStyle = w.fx;
+          this.damage(target, owner!.part, amount, amount * TOOL_BOND_SHARE, clash, w.armorPierce ?? 0);
+          this.fxStyle = undefined;
+          attacker.energy = Math.max(0, attacker.energy - stat.energyPerHit);
+          this.toolTimers.set(tool, stat.interval);
+        }
+        continue;
+      }
+
+      // ── ray weapons: melee, spin, smash, flipper ──
+      /** part → how many of this weapon's rays touch it (the fork lands one hit per prong) */
+      const hitParts = new Map<Live, number>(),
         pierced = new Set<Live>();
       let ground: T.Vector3 | null = null;
       for (const r of spec.rays) {
         // ray start: the tool's spot on the machine + the ray's offset (mirrored for the rival), turned with the machine
-        const origin = new T.Vector3(
-          r.from[0] * attacker.facing,
-          r.from[1],
-          r.from[2] * attacker.facing,
-        )
-          .multiplyScalar(CELL)
-          .add(tool.mesh.position)
-          .applyQuaternion(turn)
-          .add(at);
+        const origin = worldPoint(tool, r.from);
         const hit = this.world.castRay(
           new R.Ray(origin, forward),
           r.length * CELL,
@@ -779,7 +973,7 @@ export class Match {
         if (!hit) continue;
         const owner = this.owner.get(hit.collider.handle);
         if (owner && owner.rover === target && owner.part.active) {
-          hitParts.add(owner.part);
+          hitParts.set(owner.part, (hitParts.get(owner.part) || 0) + 1);
           // Hit their weapon? Look past it: the part right behind takes the piercing share.
           if (isTool(owner.part.cell.id) && PIERCE[tool.cell.id]) {
             const skip = hit.collider.handle,
@@ -806,46 +1000,157 @@ export class Match {
           ground = origin.clone().addScaledVector(forward, hit.timeOfImpact);
       }
       // Land a hit only when the tool is ready (its timer is 0). The ATK is shared between the parts
-      // the rays touched, so a tool never does more than its ATK per hit in total.
-      if (hitParts.size && !(this.toolTimers.get(tool)! > 0)) {
-        for (const part of hitParts) {
+      // the rays touched, so a tool never does more than its ATK per hit in total —
+      // except a perRay weapon (fork), where every prong that touches lands its own ATK.
+      if (hitParts.size && ready) {
+        this.fxStyle = w.fx;
+        const bondShare = w.bondShare ?? TOOL_BOND_SHARE;
+        for (const [part, rays] of hitParts) {
           // weapon clash: hitting their weapon only does 25%; the body behind it takes full damage
           const clash = isTool(part.cell.id),
-            amount = (stat.atk / hitParts.size) * (clash ? CLASH_FACTOR : 1);
+            share = w.perRay ? rays : 1 / hitParts.size,
+            amount =
+              stat.atk * share * (clash ? CLASH_FACTOR : 1) * lightBonus(part.cell.id, w.lightBonus) * hitLuck();
           if (clash) attacker.clashAge = 0; // tells the AI it's stuck blade-to-blade
-          this.damage(target, part, amount, amount * TOOL_BOND_SHARE, clash);
+          this.damage(target, part, amount, amount * bondShare, clash, w.armorPierce ?? 0);
         }
         // piercing: part of the hit carries through the enemy weapon into what's behind it
         const share = PIERCE[tool.cell.id] || 0;
         for (const part of pierced)
           if (!hitParts.has(part)) {
-            const amount = (stat.atk / Math.max(1, hitParts.size)) * share;
-            this.damage(target, part, amount, amount * TOOL_BOND_SHARE);
+            const amount = (stat.atk / Math.max(1, w.perRay ? 1 : hitParts.size)) * share * hitLuck();
+            this.damage(target, part, amount, amount * bondShare, false, w.armorPierce ?? 0);
           }
+        this.fxStyle = undefined;
         attacker.energy = Math.max(0, attacker.energy - stat.energyPerHit);
         this.toolTimers.set(tool, stat.interval);
-        // battering ram: each hit shoves the target back (and the ram a little, the other way)
-        if (tool.cell.id === "ram") {
-          const push = Math.sign(target.x - attacker.x) || attacker.facing;
+        tool.swing = 0; // stapler chomp / flipper snap animation (Rover.sync)
+        const push = Math.sign(target.x - attacker.x) || attacker.facing;
+        // shove (battering ram 3.2, stapler 5.5, flipper 1.5): the target is pushed back, the attacker a little the other way
+        if (w.knockback) {
           target.body.applyImpulse(
-            { x: push * RAM_KNOCKBACK, y: RAM_KNOCKBACK * 0.15, z: 0 },
+            { x: push * w.knockback, y: w.knockback * 0.15, z: 0 },
             true,
           );
           attacker.body.applyImpulse(
-            { x: -push * RAM_KNOCKBACK * 0.3, y: 0, z: 0 },
+            { x: -push * w.knockback * 0.3, y: 0, z: 0 },
             true,
           );
         }
+        // flipper: throw the rival up and tip it over backwards (away from us)
+        if (w.launch) this.launch(target, push, w.launch.up, w.launch.spin);
+        // tape: gum up the rival's wheels for a while
+        if (w.sticky) {
+          target.sticky = Math.max(target.sticky, w.sticky.seconds);
+          target.stickyFactor = w.sticky.factor;
+          target.stickyWeapon = w.sticky.weapon;
+        }
       }
-      if (
-        ground &&
-        (tool.cell.id === "drill" || tool.cell.id === "saw") &&
-        this.dirtCooldown <= 0
-      ) {
+      if (ground && w.digs && this.dirtCooldown <= 0) {
         this.terrain.carve(ground.x);
         this.dirtCooldown = 0.13;
         attacker.energy = Math.max(0, attacker.energy - 0.5);
+        pushFx(this.fx, { kind: "dig", x: ground.x, y: ground.y, z: ground.z, dir: Math.sign(forward.x) || 1, power: 0.7, color: 0x8a6a45 });
       }
+    }
+  }
+  /**
+   * Flipper launch (v0.1.11): give the whole machine (chassis AND every wheel) an upward speed and a spin
+   * that tips it over away from the flipper. Uses speeds, not forces, so heavy and light machines fly alike;
+   * capped by MAX_LAUNCH. Landing hard afterwards can cause crash damage, and a machine left on its back
+   * self-rights after ~1 s (the existing rule).
+   */
+  launch(target: Rover, push: number, up: number, spin: number) {
+    const lift = Math.min(MAX_LAUNCH, up);
+    const bodies = [target.body, ...target.active.flatMap((p) => (p.wheelBody ? [p.wheelBody] : []))];
+    for (const b of bodies) {
+      const v = b.linvel();
+      b.setLinvel({ x: v.x + push * lift * 0.25, y: Math.max(v.y, 0) + lift, z: v.z }, true);
+    }
+    const w = target.body.angvel();
+    // seen from the camera: a rival to our right (push +1) tips clockwise (negative z spin)
+    target.body.setAngvel({ x: w.x, y: w.y, z: w.z - push * spin }, true);
+    target.flung = 1e-3; // start watching for the landing (see slams)
+    target.fall = 0;
+    const p = target.body.translation();
+    pushFx(this.fx, { kind: "launch", x: p.x - push * 0.4, y: p.y - 0.3, z: p.z, dir: push, power: 1, color: 0x7fbf5a, style: "spring" });
+  }
+  /**
+   * Flipper landings (v0.1.11): a flung machine is watched until it comes down. When it lands
+   * (falling fast, then suddenly stopped), the part lowest to the ground takes slam damage — on its
+   * back, that's whatever is on top (battery, motor…). Wheels are skipped: they're built to land.
+   */
+  slams(dt: number) {
+    for (const r of [this.player, this.enemy]) {
+      if (!r.flung) continue;
+      r.flung += dt;
+      const vy = r.body.linvel().y;
+      r.fall = Math.max(r.fall, -vy);
+      const landed = r.flung > 0.2 && r.fall > SLAM_MIN_SPEED && vy > -0.4;
+      if (landed) {
+        let low: Live | undefined,
+          lowY = Infinity;
+        for (const p of r.active) {
+          if (wheel(p.cell.id)) continue;
+          const y = r.position(p).y;
+          if (y < lowY) {
+            lowY = y;
+            low = p;
+          }
+        }
+        const dmg = SLAM_DAMAGE * (r.fall - SLAM_MIN_SPEED);
+        if (low && dmg > 0) {
+          this.fxStyle = "crash";
+          this.damage(r, low, dmg * hitLuck(), dmg * SLAM_BOND_FACTOR);
+          this.fxStyle = undefined;
+        }
+      }
+      if (landed || r.flung > 3) r.flung = 0;
+    }
+  }
+  /**
+   * Fly every projectile one step (v0.1.11). No physics bodies: each band moves in a straight line
+   * this step (plus a little gravity) and a ray along that line finds the first thing it meets —
+   * a rival part (damage, the weapon-clash rule applies) or the ground (it drops). Debris is ignored.
+   */
+  moveProjectiles(dt: number) {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const b = this.projectiles[i];
+      b.life -= dt;
+      b.vy -= 9.81 * b.gravity * dt;
+      const dx = b.vx * dt,
+        dy = b.vy * dt,
+        len = Math.hypot(dx, dy);
+      let done = b.life <= 0;
+      if (!done && len > 0) {
+        const hit = this.world.castRay(
+          new R.Ray({ x: b.x, y: b.y, z: b.z }, { x: dx / len, y: dy / len, z: 0 }),
+          len, true, undefined, undefined, undefined, undefined,
+          (c: R.Collider) => {
+            const o = this.owner.get(c.handle);
+            return o ? o.rover !== b.owner : this.terrain.bodies.includes(c);
+          },
+        );
+        if (hit) {
+          const owner = this.owner.get(hit.collider.handle),
+            hx = b.x + (dx / len) * hit.timeOfImpact,
+            hy = b.y + (dy / len) * hit.timeOfImpact;
+          if (owner && owner.rover === b.target && owner.part.active) {
+            const clash = isTool(owner.part.cell.id),
+              amount = b.atk * (clash ? CLASH_FACTOR : 1) * hitLuck();
+            this.fxStyle = b.style;
+            this.damage(b.target, owner.part, amount, amount * TOOL_BOND_SHARE, clash);
+            this.fxStyle = undefined;
+            // a little sting of a shove
+            b.target.body.applyImpulse({ x: Math.sign(b.vx) * 0.5, y: 0, z: 0 }, true);
+          } else pushFx(this.fx, { kind: "splat", x: hx, y: hy, z: b.z, dir: Math.sign(b.vx) || 1, power: 0.5, color: 0x8a6a45, style: b.style });
+          done = true;
+        } else {
+          b.x += dx;
+          b.y += dy;
+        }
+      }
+      if (done) this.projectiles.splice(i, 1);
     }
   }
   /**
@@ -894,8 +1199,13 @@ export class Match {
           dmg *
           (bRams ? RAMMER_SHARE : 1) *
           (aRams && a.part.cell.id === "ram" ? RAM_CRASH_BONUS : 1);
-      this.damage(a.rover, a.part, onA * CRASH_HP_SHARE, onA * shake(a.part));
-      this.damage(b.rover, b.part, onB * CRASH_HP_SHARE, onB * shake(b.part));
+      this.fxStyle = "crash";
+      // weapons (v0.1.11): a little luck on each side too, so identical machines don't snap on the same step
+      const la = hitLuck(),
+        lb = hitLuck();
+      this.damage(a.rover, a.part, onA * CRASH_HP_SHARE * la, onA * shake(a.part) * la);
+      this.damage(b.rover, b.part, onB * CRASH_HP_SHARE * lb, onB * shake(b.part) * lb);
+      this.fxStyle = undefined;
     }
   }
   /** Parts of the two machines that are really touching right now (from the physics engine's contacts). */
@@ -931,6 +1241,8 @@ export class Match {
       this.enemy.drive(stop, dt, this.terrain);
       this.world.step(this.events);
       this.events.drainContactForceEvents(() => {});
+      this.projectiles.length = 0; // weapons: nothing left flying once the fight is decided
+      this.beams.length = 0;
       this.moveDebris(dt);
       this.player.sync();
       this.enemy.sync();
@@ -948,8 +1260,19 @@ export class Match {
     this.enemy.drive(this.ai(this.enemy, this.player, dt), dt, this.terrain);
     this.world.step(this.events);
     // tool hits: each machine's tool timers tick down in its own strike() call
-    this.strike(this.player, this.enemy, dt);
-    this.strike(this.enemy, this.player, dt);
+    this.beams.length = 0; // weapons: beams are redrawn every step
+    // ── weapons: fair turn order — the two machines take turns striking first each step, so when
+    // both weapons would land the final blow on the same step, neither side always wins the tie ──
+    if (this.turn++ & 1) {
+      this.strike(this.enemy, this.player, dt);
+      this.strike(this.player, this.enemy, dt);
+    } else {
+      this.strike(this.player, this.enemy, dt);
+      this.strike(this.enemy, this.player, dt);
+    }
+    // ── end weapons ──
+    this.moveProjectiles(dt); // weapons: rubber bands fly and hit
+    this.slams(dt); // weapons: flipped machines crash down on their own parts
     this.crashes(dt);
     // forget hits that are too old to show as floating numbers
     while (
@@ -986,10 +1309,9 @@ export class Match {
       }
     }
   }
-  /** How many damage-dealing parts (ram / drill / saw) a machine still has on. */
+  /** How many damage-dealing parts (any weapon with ATK: ram, drill, saw, pencil, fork…) a machine still has on. */
   weapons(rover: Rover) {
-    return rover.active.filter((part) => (BY_ID[part.cell.id].atk || 0) > 0)
-      .length;
+    return rover.active.filter((part) => isTool(part.cell.id)).length;
   }
   /**
    * End-of-match rules, checked every step (first one that applies wins):

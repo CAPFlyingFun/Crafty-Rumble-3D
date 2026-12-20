@@ -3,6 +3,9 @@ import { type Cell, CELL } from './catalog';
 import { createPart } from './parts';
 import { type Match } from './simulation';
 import { seed } from './terrain';
+// ── weapons: combat effects (sparks, chips, dust, smoke, bands, beams, shake) ──
+import { CombatFX } from './fx/combatFx';
+// ── end weapons ──
 function texTree() {
   let canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -67,10 +70,13 @@ export class View {
   fpsTime = 0;
   fpsFrames = 0;
   onFPS: (n: number) => void = () => {};
+  private bufSize = new T.Vector2(); // weapons: reused for the effect particle scale
   private width = 0;
   private height = 0;
   private sun: T.DirectionalLight;
-  private sparks: T.Points;
+  // ── weapons: combat effects (replaces the old 12-point spark cloud) ──
+  fx = new CombatFX();
+  // ── end weapons ──
   constructor(public canvas: HTMLCanvasElement) {
     this.renderer = new T.WebGLRenderer({
       canvas,
@@ -93,20 +99,9 @@ export class View {
     this.sun.shadow.bias = -0.0003;
     this.scene.add(this.sun, this.sun.target);
     this.scene.add(this.workshop, this.environment);
-    const sg = new T.BufferGeometry();
-    sg.setAttribute('position', new T.Float32BufferAttribute(new Float32Array(36), 3));
-    this.sparks = new T.Points(
-      sg,
-      new T.PointsMaterial({
-        color: 0xffd07a,
-        size: 0.065,
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false,
-      }),
-    );
-    this.sparks.visible = false;
-    this.scene.add(this.sparks);
+    // ── weapons ──
+    this.scene.add(this.fx.group);
+    // ── end weapons ──
     this.buildWork();
     this.buildEnv();
     this.workshop.add(this.stand, this.vehicle);
@@ -230,6 +225,7 @@ export class View {
       this.match.dispose();
     }
     this.match = match;
+    this.fx.reset(); // weapons: no leftover sparks from the last fight
     if (match) {
       this.scene.add(match.scene);
       this.camX = (match.player.x + match.enemy.x) / 2;
@@ -296,17 +292,15 @@ export class View {
       this.sun.target.position.set(this.camX, 0, 0);
       if (this.frame % 5 === 0) this.match.terrain.updateGeometry(this.clock, detail);
     } else half = 3;
-    this.sparks.visible = this.mode === 'arena' && !!this.match && this.match.lastHit > 0;
-    if (this.sparks.visible && this.match) {
-      this.sparks.position.copy(this.match.hitPoint);
-      let a = this.sparks.geometry.attributes.position as T.BufferAttribute;
-      for (let i = 0; i < 12; i++) {
-        const k = i + Math.floor(now / 55) * 12;
-        a.setXYZ(i, (seed(k + 3) - 0.5) * 0.9, seed(k + 7) * 0.48, (seed(k + 11) - 0.5) * 0.7);
-      }
-      a.needsUpdate = true;
-      this.sparks.geometry.computeBoundingSphere();
+    // ── weapons: combat effects + light screen shake (arena only) ──
+    this.fx.group.visible = this.mode === 'arena';
+    if (this.mode === 'arena') {
+      this.fx.setQuality(detail);
+      this.fx.update(dt, this.match, this.renderer.getDrawingBufferSize(this.bufSize).y / (2 * half));
+      this.camera.position.x += this.fx.offset.x;
+      this.camera.position.y += this.fx.offset.y;
     }
+    // ── end weapons ──
     this.camera.left = -half * aspect;
     this.camera.right = half * aspect;
     this.camera.top = half;
