@@ -21,10 +21,10 @@
  * a mirror match don't do exactly the same thing at exactly the same time. The randomness is
  * seeded, so the same match plays out the same way every time (handy for tests).
  */
-import { CELL } from './catalog';
-import { TOOLS } from './parts';
-import { ARENA_HALF } from './terrain';
-import type { Input, Rover } from './simulation';
+import { CELL } from "./catalog";
+import { TOOLS } from "./parts";
+import { ARENA_HALF } from "./terrain";
+import type { Input, Rover } from "./simulation";
 
 /* ───────────── AI numbers (tune here) ───────────── */
 /** Tool rays only reach a little past the machine's nose: turn the tool on when the gap is below this (m). */
@@ -66,7 +66,7 @@ const CLASH_MEMORY = 0.5,
   ROCK_PERIOD = 0.75,
   ROCK_BACK = 0.22;
 
-type State = 'CHARGE' | 'FIGHT' | 'BACKOFF' | 'RIGHTING';
+type State = "CHARGE" | "FIGHT" | "BACKOFF" | "RIGHTING";
 
 /** Everything one machine's AI remembers between frames. */
 export interface Brain {
@@ -103,12 +103,17 @@ function rand(b: Brain) {
 /** Random number between lo and hi. */
 const between = (b: Brain, lo: number, hi: number) => lo + (hi - lo) * rand(b);
 
+/** Extra seed mixed into every new brain (each real match gets its own, so fights don't replay identically). */
+let aiSalt = 0;
+export function setAISalt(n: number) {
+  aiSalt = n | 0;
+}
 /** Get (or make) the brain for a machine. The player (+1) and the rival (-1) get different seeds. */
 export function brainOf(rover: Rover): Brain {
   let b = brains.get(rover);
   if (!b) {
     b = {
-      state: 'CHARGE',
+      state: "CHARGE",
       timer: 0,
       window: 0,
       enemyHPAtStart: 1,
@@ -116,7 +121,12 @@ export function brainOf(rover: Rover): Brain {
       apart: 0,
       blocked: 0,
       backTo: 2,
-      seed: rover.facing > 0 ? 1234567 : 7654321,
+      // well-mixed seed per side + match salt, so neither side gets a 'luckier' random stream
+      seed:
+        Math.imul(
+          (aiSalt * 2 + (rover.facing > 0 ? 1 : 2)) ^ 0x5bd1e995,
+          0x9e3779b1,
+        ) | 0,
       charges: 1,
     };
     brains.set(rover, b);
@@ -137,7 +147,8 @@ function go(b: Brain, state: State) {
  */
 function reach(rover: Rover, dir: number) {
   let best = -Infinity;
-  for (const p of rover.active) best = Math.max(best, rover.position(p).x * dir);
+  for (const p of rover.active)
+    best = Math.max(best, rover.position(p).x * dir);
   return best + CELL / 2;
 }
 
@@ -160,7 +171,12 @@ function hasTool(rover: Rover) {
  * @param touching  true if the physics engine says parts of the two machines touch right now
  * @param dt        frame length in seconds
  */
-export function think(rover: Rover, other: Rover, touching: boolean, dt: number): Input {
+export function think(
+  rover: Rover,
+  other: Rover,
+  touching: boolean,
+  dt: number,
+): Input {
   const b = brainOf(rover);
   b.timer += dt;
 
@@ -179,10 +195,10 @@ export function think(rover: Rover, other: Rover, touching: boolean, dt: number)
 
   // ── Tipped over: the machine is self-righting. Sit still and wait. ──
   if (rover.righting) {
-    if (b.state !== 'RIGHTING') go(b, 'RIGHTING');
+    if (b.state !== "RIGHTING") go(b, "RIGHTING");
     return { drive: 0, tool: false, boost: false };
   }
-  if (b.state === 'RIGHTING') go(b, 'CHARGE');
+  if (b.state === "RIGHTING") go(b, "CHARGE");
 
   // ── Almost out of energy: "save energy" mode. No more back-off/charge runs (they cost a lot). ──
   // Energy does not refill during a match, and with 0 energy the machine can't move at all.
@@ -193,7 +209,7 @@ export function think(rover: Rover, other: Rover, touching: boolean, dt: number)
   }
 
   switch (b.state) {
-    case 'CHARGE': {
+    case "CHARGE": {
       // Hit them! Count it as a fight from the moment we touch.
       if (inContact) {
         startFight(b, rover, other, tool);
@@ -202,16 +218,21 @@ export function think(rover: Rover, other: Rover, touching: boolean, dt: number)
       // Not getting closer although we drive at them? Something is in the way: back off, take a run-up.
       const closing = rover.body.linvel().x * dir; // our speed toward the enemy (m/s)
       b.blocked = closing < BLOCKED_SPEED && b.timer > 0.5 ? b.blocked + dt : 0;
-      if (b.blocked > BLOCKED_TIME && wallRoom > WALL_MARGIN + 0.4) return backOff(b, dir);
+      if (b.blocked > BLOCKED_TIME && wallRoom > WALL_MARGIN + 0.4)
+        return backOff(b, dir);
       // Full speed at them; boost on the final run-up if we can afford it.
-      return { drive: dir, tool: toolOn, boost: canBoost && gap < BOOST_START_GAP };
+      return {
+        drive: dir,
+        tool: toolOn,
+        boost: canBoost && gap < BOOST_START_GAP,
+      };
     }
 
-    case 'FIGHT': {
+    case "FIGHT": {
       // Did we lose contact (they backed off, or the crash bounced us apart)? Then charge again.
       b.apart = gap > LOST_CONTACT_GAP ? b.apart + dt : 0;
       if (b.apart > 0.3) {
-        go(b, 'CHARGE');
+        go(b, "CHARGE");
         b.charges++;
         return { drive: dir, tool: toolOn, boost: false };
       }
@@ -234,18 +255,27 @@ export function think(rover: Rover, other: Rover, touching: boolean, dt: number)
       // so our weapon rides up past theirs into the body behind it.
       if (rover.clashAge < CLASH_MEMORY && tool) {
         const t = b.timer % ROCK_PERIOD;
-        if (t < ROCK_BACK) return { drive: -dir * 0.7, tool: toolOn, boost: false };
+        if (t < ROCK_BACK)
+          return { drive: -dir * 0.7, tool: toolOn, boost: false };
         return { drive: dir, tool: toolOn, boost: canBoost };
       }
       // Keep the nose on them. Pinned against our wall? Push out hard (full drive + boost if we can).
       const pinned = wallRoom < WALL_MARGIN + 0.4;
-      return { drive: pinned ? dir : dir * 0.6, tool: toolOn, boost: pinned && canBoost };
+      return {
+        drive: pinned ? dir : dir * 0.6,
+        tool: toolOn,
+        boost: pinned && canBoost,
+      };
     }
 
-    case 'BACKOFF': {
+    case "BACKOFF": {
       // Stop backing off when far enough, when our wall is close behind us, or after a timeout.
-      if (gap >= b.backTo || wallRoom < WALL_MARGIN || b.timer > BACKOFF_TIMEOUT) {
-        go(b, 'CHARGE');
+      if (
+        gap >= b.backTo ||
+        wallRoom < WALL_MARGIN ||
+        b.timer > BACKOFF_TIMEOUT
+      ) {
+        go(b, "CHARGE");
         b.charges++;
         return { drive: dir, tool: false, boost: canBoost };
       }
@@ -257,7 +287,7 @@ export function think(rover: Rover, other: Rover, touching: boolean, dt: number)
 
 /** Start backing off: pick how far to go this time, and reverse (tool off). */
 function backOff(b: Brain, dir: number): Input {
-  go(b, 'BACKOFF');
+  go(b, "BACKOFF");
   b.blocked = 0;
   b.backTo = between(b, BACKOFF_MIN, BACKOFF_MAX);
   return { drive: -dir, tool: false, boost: false };
@@ -265,8 +295,10 @@ function backOff(b: Brain, dir: number): Input {
 
 /** Begin a new fight window: pick its length and remember both machines' HP right now. */
 function startFight(b: Brain, rover: Rover, other: Rover, tool: boolean) {
-  go(b, 'FIGHT');
-  b.window = tool ? between(b, FIGHT_MIN, FIGHT_MAX) : between(b, NO_TOOL_FIGHT_MIN, NO_TOOL_FIGHT_MAX);
+  go(b, "FIGHT");
+  b.window = tool
+    ? between(b, FIGHT_MIN, FIGHT_MAX)
+    : between(b, NO_TOOL_FIGHT_MIN, NO_TOOL_FIGHT_MAX);
   b.enemyHPAtStart = other.remaining;
   b.myHPAtStart = rover.remaining;
   b.apart = 0;

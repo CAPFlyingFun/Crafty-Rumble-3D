@@ -1,5 +1,5 @@
-import * as R from '@dimforge/rapier3d-compat';
-import * as T from 'three';
+import * as R from "@dimforge/rapier3d-compat";
+import * as T from "three";
 import {
   type Cell,
   type PartId,
@@ -14,10 +14,10 @@ import {
   BASE_ENERGY,
   adjacent,
   partStats,
-} from './catalog';
-import { createPart, TOOLS, WHEELS } from './parts';
-import { Terrain, seed } from './terrain';
-import { partCollider, partOutline, collisionDebug } from './collision';
+} from "./catalog";
+import { createPart, TOOLS, WHEELS } from "./parts";
+import { Terrain, seed } from "./terrain";
+import { partCollider, partOutline, collisionDebug } from "./collision";
 import {
   afterDefense,
   crashDamage,
@@ -28,10 +28,15 @@ import {
   TOOL_BOND_SHARE,
   TOOL_CRASH_BOND_FACTOR,
   CLASH_FACTOR,
+  PIERCE,
+  PIERCE_REACH,
+  RAMMER_SHARE,
+  RAM_CRASH_BONUS,
+  RAM_KNOCKBACK,
   isTool,
   type HitMark,
-} from './combat';
-import { think } from './ai';
+} from "./combat";
+import { think } from "./ai";
 export const MATCH_SECONDS = 120,
   STEP = 1 / 60;
 export interface Input {
@@ -64,12 +69,24 @@ type V3 = { x: number; y: number; z: number };
 /* ───────────── driving numbers (tune here) ───────────── */
 /** Defaults for the optional part stats (catalog.ts may add power / grip / topSpeed to parts). */
 const DEFAULT_POWER = 30;
-const DEFAULT_GRIP: Partial<Record<PartId, number>> = { cap: 0.9, tire: 1.2, track: 1.4 };
-const DEFAULT_TOP_SPEED: Partial<Record<PartId, number>> = { cap: 3.1, tire: 3.4, track: 2.6 };
+const DEFAULT_GRIP: Partial<Record<PartId, number>> = {
+  cap: 0.9,
+  tire: 1.2,
+  track: 1.4,
+};
+const DEFAULT_TOP_SPEED: Partial<Record<PartId, number>> = {
+  cap: 3.1,
+  tire: 3.4,
+  track: 2.6,
+};
 /** Boost multiplies the target speed by this. */
 const BOOST_SPEED = 1.6;
 /** How much wheel torque one point of motor Power gives (shared by all driven wheels). */
 const TORQUE_PER_POWER = 0.2;
+/** Traction assist (see drive()): a wheel spinning this much faster (m/s) than the machine counts as slipping… */
+const SLIP_SPEED = 0.6,
+  /** …and this share of its push is given to the chassis directly. */
+  TRACTION_ASSIST = 1;
 /** Wheel bodies use this density multiplier (a bit heavier than other parts so the hinge stays stiff). */
 const WHEEL_DENSITY = 10;
 /** Self-righting: start when tipped more than this angle (radians, ~60°) for longer than RIGHT_DELAY s. */
@@ -78,9 +95,13 @@ const TIP_ANGLE = Math.PI / 3,
   RIGHT_DONE = Math.PI / 7; // stop helping once back within ~25° of upright
 
 /** Read an optional number field from a catalog part (Agent B adds these), or use a default. */
-function stat(id: PartId, field: 'power' | 'grip' | 'topSpeed', fallback: number): number {
+function stat(
+  id: PartId,
+  field: "power" | "grip" | "topSpeed",
+  fallback: number,
+): number {
   const v = (BY_ID[id] as unknown as Record<string, unknown>)[field];
-  return typeof v === 'number' ? v : fallback;
+  return typeof v === "number" ? v : fallback;
 }
 
 /**
@@ -104,6 +125,14 @@ interface Bond {
   hp: number;
   max: number;
 }
+/**
+ * Collision groups (Rapier: membership bits << 16 | filter bits). Broken-off parts (debris) still land on
+ * the ground and bump each other, but pass through the machines, so a loose piece can never wedge
+ * itself between the two fighters and freeze the battle.
+ */
+const MACHINE_GROUPS = (0x0004 << 16) | 0xfffd,
+  DEBRIS_GROUPS = (0x0002 << 16) | 0xfffb;
+
 export class Rover {
   /** Seconds since this machine's weapon last hit the enemy's weapon (a clash). The AI reads it. */
   clashAge = 99;
@@ -161,10 +190,14 @@ export class Rover {
         });
       }
       // The part's spot on the machine (mirrored in x for the rival), in physics units.
-      const at = { x: cell.x * CELL * face, y: cell.y * CELL, z: cell.z * CELL };
+      const at = {
+        x: cell.x * CELL * face,
+        y: cell.y * CELL,
+        z: cell.z * CELL,
+      };
       if (WHEELS[cell.id]) {
         // ── round wheel: its own body + hinge to the chassis ──
-        const grip = stat(cell.id, 'grip', DEFAULT_GRIP[cell.id] ?? 1);
+        const grip = stat(cell.id, "grip", DEFAULT_GRIP[cell.id] ?? 1);
         // NOTE: the wheel body gets NO axis locks of its own. The hinge already holds it to the
         // (locked) chassis, and locking both bodies made the hinge solver blow up in Rapier.
         const wb = world.createRigidBody(
@@ -193,7 +226,18 @@ export class Rover {
         const outline = partOutline(cell.id, face, { x: 0, y: 0, z: 0 });
         holder.add(outline);
         this.root.add(holder);
-        this.parts.push({ cell, hp: max, max, mesh, collider: col, outline, active: true, wheelBody: wb, joint, holder });
+        this.parts.push({
+          cell,
+          hp: max,
+          max,
+          mesh,
+          collider: col,
+          outline,
+          active: true,
+          wheelBody: wb,
+          joint,
+          holder,
+        });
       } else {
         // ── every other part (tracks included): a collision shape on the chassis body ──
         mesh.position.set(at.x, at.y, at.z);
@@ -201,28 +245,44 @@ export class Rover {
         const col = world.createCollider(
           partCollider(cell.id, face, at)
             .setDensity(p.mass * 4)
-            .setFriction(wheel(cell.id) ? stat(cell.id, 'grip', DEFAULT_GRIP[cell.id] ?? 1.4) : 0.48)
+            .setFriction(
+              wheel(cell.id)
+                ? stat(cell.id, "grip", DEFAULT_GRIP[cell.id] ?? 1.4)
+                : 0.48,
+            )
             .setRestitution(0.08),
           this.body,
         );
         const outline = partOutline(cell.id, face, at);
         this.chassis.add(outline);
-        this.parts.push({ cell, hp: max, max, mesh, collider: col, outline, active: true });
+        this.parts.push({
+          cell,
+          hp: max,
+          max,
+          mesh,
+          collider: col,
+          outline,
+          active: true,
+        });
       }
       this.totalHP += max;
     }
     // energy = base + every battery's Energy stat (catalog.ts)
-    this.maxEnergy = BASE_ENERGY + this.parts.reduce((sum, p) => sum + (BY_ID[p.cell.id].energyCap ?? 0), 0);
+    this.maxEnergy =
+      BASE_ENERGY +
+      this.parts.reduce((sum, p) => sum + (BY_ID[p.cell.id].energyCap ?? 0), 0);
     this.energy = this.maxEnergy;
   }
   get core() {
-    return this.parts.find((p) => p.cell.id === 'core')!;
+    return this.parts.find((p) => p.cell.id === "core")!;
   }
   get x() {
     return this.body.translation().x;
   }
   get remaining() {
-    return this.parts.reduce((s, p) => s + (p.active ? p.hp : 0), 0) / this.totalHP;
+    return (
+      this.parts.reduce((s, p) => s + (p.active ? p.hp : 0), 0) / this.totalHP
+    );
   }
   get active() {
     return this.parts.filter((p) => p.active);
@@ -235,7 +295,11 @@ export class Rover {
     }
     const v = this.body.translation(),
       q = this.body.rotation();
-    return new T.Vector3(p.mesh.position.x, p.mesh.position.y, p.mesh.position.z)
+    return new T.Vector3(
+      p.mesh.position.x,
+      p.mesh.position.y,
+      p.mesh.position.z,
+    )
       .applyQuaternion(new T.Quaternion(q.x, q.y, q.z, q.w))
       .add(new T.Vector3(v.x, v.y, v.z));
   }
@@ -249,7 +313,10 @@ export class Rover {
   }
   /** Whole machine mass: chassis + every wheel still attached. */
   mass() {
-    return this.active.reduce((m, p) => m + (p.wheelBody ? p.wheelBody.mass() : 0), this.body.mass());
+    return this.active.reduce(
+      (m, p) => m + (p.wheelBody ? p.wheelBody.mass() : 0),
+      this.body.mass(),
+    );
   }
   /**
    * Apply this frame's controls. Driving works ONLY through the wheel motors.
@@ -259,27 +326,58 @@ export class Rover {
     this.body.resetForces(true);
     this.body.resetTorques(true);
     const p = this.active,
-      hasBattery = p.some((a) => a.cell.id === 'battery'),
-      motors = p.filter((a) => a.cell.id === 'motor'),
+      hasBattery = p.some((a) => a.cell.id === "battery"),
+      motors = p.filter((a) => a.cell.id === "motor"),
       wheels = p.filter((a) => a.wheelBody),
       tracks = p.filter((a) => wheel(a.cell.id) && !a.wheelBody);
     this.toolActive = hasBattery && input.tool && this.energy > 0;
     // No motor, no battery, no energy or no wheels/tracks → no drive at all.
-    const canDrive = motors.length > 0 && hasBattery && this.energy > 0 && wheels.length + tracks.length > 0;
+    const canDrive =
+      motors.length > 0 &&
+      hasBattery &&
+      this.energy > 0 &&
+      wheels.length + tracks.length > 0;
     const drive = canDrive ? Math.max(-1, Math.min(1, input.drive)) : 0;
     const boost = drive !== 0 && input.boost;
     // Total motor Power, shared out between the driven wheels as a maximum torque each.
-    const power = motors.reduce((s, m) => s + stat(m.cell.id, 'power', DEFAULT_POWER), 0);
-    const torque = wheels.length ? (power * TORQUE_PER_POWER) / wheels.length : 0;
+    const power = motors.reduce(
+      (s, m) => s + stat(m.cell.id, "power", DEFAULT_POWER),
+      0,
+    );
+    const torque = wheels.length
+      ? (power * TORQUE_PER_POWER) / wheels.length
+      : 0;
     for (const w of wheels) {
       const r = WHEELS[w.cell.id]!.radius * CELL;
-      const top = stat(w.cell.id, 'topSpeed', DEFAULT_TOP_SPEED[w.cell.id] ?? 3) * (boost ? BOOST_SPEED : 1);
+      const top =
+        stat(w.cell.id, "topSpeed", DEFAULT_TOP_SPEED[w.cell.id] ?? 3) *
+        (boost ? BOOST_SPEED : 1);
       // Rolling to +x means turning clockwise seen from the camera (negative spin around z).
       // Wheel spin speed (radians/s) = ground speed / radius.
       const target = (-drive * top) / r;
       if (drive !== 0) {
         w.joint!.configureMotorVelocity(target, 30);
         w.joint!.setMotorMaxForce(torque);
+        // Traction assist: with a stiff chassis on 4 hinged wheels, the physics engine often lets two
+        // wheels carry all the weight while the others just spin in the air-thin gap above the ground.
+        // A real car keeps all 4 tyres loaded, so when a driven wheel spins out (its rim moves much
+        // faster than the machine), we add that wheel's push straight to the chassis instead.
+        // Both machines get the same rule, so a head-on shove is decided by power and grip, not by luck.
+        const rim = -w.wheelBody!.angvel().z * r,
+          vx = this.body.linvel().x;
+        if (
+          Math.sign(rim - vx) === Math.sign(drive) &&
+          Math.abs(rim - vx) > SLIP_SPEED &&
+          w.wheelBody!.translation().y < r + 0.05
+        )
+          this.body.addForce(
+            {
+              x: Math.sign(drive) * (torque / r) * TRACTION_ASSIST,
+              y: 0,
+              z: 0,
+            },
+            true,
+          );
       } else if (canDrive) {
         // Not driving but powered: the motor gently holds the wheel still (a soft brake).
         w.joint!.configureMotorVelocity(0, 2);
@@ -292,9 +390,14 @@ export class Rover {
     }
     // Machines with only tracks (no round wheels) push with a force at the chassis, limited by grip.
     if (!wheels.length && tracks.length && drive !== 0) {
-      const top = stat(tracks[0].cell.id, 'topSpeed', 2.6) * (boost ? BOOST_SPEED : 1);
+      const top =
+        stat(tracks[0].cell.id, "topSpeed", 2.6) * (boost ? BOOST_SPEED : 1);
       const vx = this.body.linvel().x,
-        push = Math.max(-1, Math.min(1, (drive * top - vx) * 2)) * power * TORQUE_PER_POWER * 3;
+        push =
+          Math.max(-1, Math.min(1, (drive * top - vx) * 2)) *
+          power *
+          TORQUE_PER_POWER *
+          3;
       this.body.addForce({ x: push, y: 0, z: 0 }, true);
     }
     if (drive !== 0) this.lastDir = Math.sign(drive);
@@ -312,13 +415,18 @@ export class Rover {
         strength = 5 + 10 * Math.min(1, (this.tipped - RIGHT_DELAY) / 2),
         // past the halfway point gravity helps, so push softly and brake the spin harder (no overshoot)
         nearlyUp = Math.abs(a) < Math.PI / 2;
-      const twist = nearlyUp ? dir * 1.5 - this.body.angvel().z * 3 : dir * strength - this.body.angvel().z * 0.8;
+      const twist = nearlyUp
+        ? dir * 1.5 - this.body.angvel().z * 3
+        : dir * strength - this.body.angvel().z * 0.8;
       this.body.addTorque({ x: 0, y: 0, z: twist * m }, true);
     }
     // Energy: driving costs a little, boosting a lot more, a running tool a bit.
     this.energy = Math.max(
       0,
-      this.energy - dt * (Math.abs(drive) * (boost ? 1.15 : 0.34) + (this.toolActive ? 0.25 : 0)),
+      this.energy -
+        dt *
+          (Math.abs(drive) * (boost ? 1.15 : 0.34) +
+            (this.toolActive ? 0.25 : 0)),
     );
   }
   /** Copy physics positions onto the 3D models (called once per frame after the physics step). */
@@ -335,10 +443,13 @@ export class Rover {
           r = part.wheelBody.rotation();
         part.holder.position.set(w.x, w.y, w.z);
         part.holder.quaternion.set(r.x, r.y, r.z, r.w);
-      } else if ((part.cell.id === 'drill' || part.cell.id === 'saw') && this.toolActive) {
-        const rotor = part.mesh.getObjectByName('rotor');
+      } else if (
+        (part.cell.id === "drill" || part.cell.id === "saw") &&
+        this.toolActive
+      ) {
+        const rotor = part.mesh.getObjectByName("rotor");
         if (rotor) {
-          if (part.cell.id === 'drill') rotor.rotation.x += 0.18;
+          if (part.cell.id === "drill") rotor.rotation.x += 0.18;
           else rotor.rotation.z += 0.12;
         }
       }
@@ -354,9 +465,11 @@ export class Match {
   debris: Debris[] = [];
   time = MATCH_SECONDS;
   elapsed = 0;
-  result: null | 'VICTORY' | 'DEFEAT' | 'DRAW' = null;
+  result: null | "VICTORY" | "DEFEAT" | "DRAW" = null;
+  /** Seconds since the result was decided. The world keeps moving a moment (parts falling) before the results screen. */
+  finish = 0;
   /** Why the match ended, shown under the result title (e.g. "Core destroyed"). */
-  reason = '';
+  reason = "";
   /** Did each machine start the match with at least one weapon? (for the weapon rule) */
   armedAtStart = new Map<Rover, boolean>();
   lastHit = 0;
@@ -382,25 +495,38 @@ export class Match {
   levels = new Map<Rover, Partial<Record<PartId, number>>>();
   /** Collects the physics engine's "these two colliders pushed hard on each other" reports each step. */
   events = new R.EventQueue(true);
-  constructor(cells: Cell[], levels: Partial<Record<PartId, number>>, enemyTier = 1) {
+  constructor(
+    cells: Cell[],
+    levels: Partial<Record<PartId, number>>,
+    enemyTier = 1,
+    rivalCells?: Cell[],
+  ) {
     this.world.timestep = STEP;
     this.terrain = new Terrain(this.world);
     this.scene.add(this.terrain.group);
-    let enemy = copyCells(STARTER).map((c) =>
-      c.id === 'ram' && enemyTier > 1 ? { ...c, id: 'drill' as const } : c,
-    );
+    // Rival grows step by step with your rank, so the next fight is always a bit harder but fair:
+    //  tier 1 = starter (ram) · tier 2 = starter with every part at level 2 · tier 3 = swaps the ram for a drill
+    //  · tier 4+ = drill machine with parts at level (tier − 2).
+    const enemy = copyCells(rivalCells || STARTER).map((c) =>
+        c.id === "ram" && enemyTier >= 3 ? { ...c, id: "drill" as const } : c,
+      ),
+      rivalLevel = enemyTier === 2 ? 2 : enemyTier >= 4 ? enemyTier - 2 : 1,
+      rivalLevels: Partial<Record<PartId, number>> = {};
+    if (rivalLevel > 1) for (const c of enemy) rivalLevels[c.id] = rivalLevel;
     this.player = new Rover(this.world, cells, -4.6, 1, levels);
-    this.enemy = new Rover(this.world, enemy, 4.6, -1);
+    this.enemy = new Rover(this.world, enemy, 4.6, -1, rivalLevels);
     for (const rover of [this.player, this.enemy])
-      for (const part of rover.parts) this.owner.set(part.collider.handle, { rover, part });
+      for (const part of rover.parts)
+        this.owner.set(part.collider.handle, { rover, part });
     this.levels.set(this.player, levels);
-    this.levels.set(this.enemy, {});
+    this.levels.set(this.enemy, rivalLevels);
     // Crash damage: ask the physics engine to report contacts on every machine part whose force is
     // above the crash threshold (it then skips the gentle ones for us). The colliders themselves are
     // built by Rover; we only switch the reports on here.
     for (const { part } of this.owner.values()) {
       part.collider.setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS);
       part.collider.setContactForceEventThreshold(CRASH_FORCE_THRESHOLD);
+      part.collider.setCollisionGroups(MACHINE_GROUPS);
     }
     this.buildBonds(this.player);
     this.armedAtStart.set(this.player, this.weapons(this.player) > 0);
@@ -417,12 +543,13 @@ export class Match {
       part.active = false;
       this.owner.delete(part.collider.handle);
       if (part.joint) this.world.removeImpulseJoint(part.joint, true);
+      part.collider.setCollisionGroups(DEBRIS_GROUPS);
       part.joint = undefined;
       part.outline.removeFromParent();
       const holder = part.holder!;
       holder.removeFromParent();
       this.scene.add(holder);
-      this.debris.push({ body: part.wheelBody, mesh: holder, time: 14 });
+      this.debris.push({ body: part.wheelBody, mesh: holder, time: 7 });
       return;
     }
     const pos = rover.position(part),
@@ -438,25 +565,32 @@ export class Match {
         .setTranslation(pos.x, pos.y, pos.z)
         .setRotation(q)
         .setLinvel(
-          v.x + (seed(this.damageEvents + part.cell.x * 13 + part.cell.z * 29) - 0.5) * 0.8,
+          v.x +
+            (seed(this.damageEvents + part.cell.x * 13 + part.cell.z * 29) -
+              0.5) *
+              0.8,
           v.y + 1.1,
           (seed(this.damageEvents + part.cell.y * 17 + 40) - 0.5) * 0.8,
         )
         .setAngularDamping(0.25),
     );
     this.world.createCollider(
-      partCollider(part.cell.id, rover.facing, { x: 0, y: 0, z: 0 }).setDensity(0.4).setRestitution(0.2),
+      partCollider(part.cell.id, rover.facing, { x: 0, y: 0, z: 0 })
+        .setDensity(0.4)
+        .setRestitution(0.2)
+        .setCollisionGroups(DEBRIS_GROUPS),
       b,
     );
     /* debris keeps its real shape too */ this.scene.add(part.mesh);
-    this.debris.push({ body: b, mesh: part.mesh, time: 14 });
+    this.debris.push({ body: b, mesh: part.mesh, time: 7 });
     // Anything that was only held on through this part (e.g. its wheels) is dropped by dropLoose(),
     // which damage() and stress() call right after a detach.
   }
   /** Make a bond between every two parts that touch face to face. Strength = the weaker part's hold (with upgrades). */
   buildBonds(rover: Rover) {
     const lv = this.levels.get(rover) || {},
-      hold = (part: Live) => partStats(part.cell.id, lv[part.cell.id] || 1).hold,
+      hold = (part: Live) =>
+        partStats(part.cell.id, lv[part.cell.id] || 1).hold,
       list: Bond[] = [];
     for (let i = 0; i < rover.parts.length; i++)
       for (let j = i + 1; j < rover.parts.length; j++) {
@@ -464,20 +598,29 @@ export class Match {
           b = rover.parts[j];
         if (!adjacent(a.cell, b.cell)) continue;
         // a weapon's mount is as strong as the weapon itself; any other bond = the weaker part
-        const max = isTool(a.cell.id) ? hold(a) : isTool(b.cell.id) ? hold(b) : Math.min(hold(a), hold(b));
+        const max = isTool(a.cell.id)
+          ? hold(a)
+          : isTool(b.cell.id)
+            ? hold(b)
+            : Math.min(hold(a), hold(b));
         list.push({ a, b, hp: max, max });
       }
     this.bonds.set(rover, list);
   }
   /** Unbroken bonds of one part (to parts still on the machine). */
   bondsOf(rover: Rover, part: Live) {
-    return (this.bonds.get(rover) || []).filter((k) => k.hp > 0 && k.a.active && k.b.active && (k.a === part || k.b === part));
+    return (this.bonds.get(rover) || []).filter(
+      (k) =>
+        k.hp > 0 && k.a.active && k.b.active && (k.a === part || k.b === part),
+    );
   }
   /** Every part still connected to the core through unbroken bonds. */
   attached(rover: Rover) {
     const ok = new Set<Live>([rover.core]),
       todo = [rover.core],
-      live = (this.bonds.get(rover) || []).filter((k) => k.hp > 0 && k.a.active && k.b.active);
+      live = (this.bonds.get(rover) || []).filter(
+        (k) => k.hp > 0 && k.a.active && k.b.active,
+      );
     while (todo.length) {
       const p = todo.pop()!;
       for (const k of live) {
@@ -501,7 +644,7 @@ export class Match {
    * so a well-braced part holds on longer). A bond at 0 snaps; then loose parts fall off.
    */
   stress(rover: Rover, part: Live, amount: number) {
-    if (!part.active || part.cell.id === 'core' || !(amount > 0)) return;
+    if (!part.active || part.cell.id === "core" || !(amount > 0)) return;
     const mine = this.bondsOf(rover, part);
     if (!mine.length) return;
     let snapped = false;
@@ -515,7 +658,7 @@ export class Match {
    * Hurt one part. `dmg` is the raw damage; the part's defense blocks its share first
    * (e.g. soda-can armor blocks 30%). Returns the damage that really got through.
    */
-  damage(rover: Rover, part: Live, dmg: number, bondStress = 0) {
+  damage(rover: Rover, part: Live, dmg: number, bondStress = 0, clash = false) {
     if (!part.active || !(dmg > 0)) return 0;
     const real = Math.min(part.hp, afterDefense(part.cell.id, dmg));
     part.hp = Math.max(0, part.hp - real);
@@ -523,8 +666,16 @@ export class Match {
     this.lastHit = 0.14;
     this.hitPoint.copy(rover.position(part));
     // remember the hit for floating damage numbers
-    this.hits.push({ x: this.hitPoint.x, y: this.hitPoint.y, amount: real, time: this.elapsed });
-    if (part.hp === 0 && part.cell.id !== 'core') {
+    this.hits.push({
+      x: this.hitPoint.x,
+      y: this.hitPoint.y,
+      z: this.hitPoint.z,
+      amount: real,
+      time: this.elapsed,
+      who: rover === this.player ? "player" : "enemy",
+      clash,
+    });
+    if (part.hp === 0 && part.cell.id !== "core") {
       // destroyed: it breaks away, and anything only held on through it falls too
       this.detach(rover, part);
       this.dropLoose(rover);
@@ -551,16 +702,25 @@ export class Match {
     const forward = new T.Vector3(attacker.facing, 0, 0).applyQuaternion(turn);
     // The rays must never hit the attacker's own parts. Wheels may live on their own bodies, so
     // excluding the main body is not enough: also skip every collider whose owner is the attacker.
-    const notMine = (c: R.Collider) => this.owner.get(c.handle)?.rover !== attacker;
+    const notMine = (c: R.Collider) =>
+      this.owner.get(c.handle)?.rover !== attacker;
     for (const tool of attacker.active) {
       const spec = TOOLS[tool.cell.id],
-        stat = toolStats(tool.cell.id, this.levels.get(attacker)?.[tool.cell.id] || 1);
+        stat = toolStats(
+          tool.cell.id,
+          this.levels.get(attacker)?.[tool.cell.id] || 1,
+        );
       if (!stat.atk || !spec) continue;
-      const hitParts = new Set<Live>();
+      const hitParts = new Set<Live>(),
+        pierced = new Set<Live>();
       let ground: T.Vector3 | null = null;
       for (const r of spec.rays) {
         // ray start: the tool's spot on the machine + the ray's offset (mirrored for the rival), turned with the machine
-        const origin = new T.Vector3(r.from[0] * attacker.facing, r.from[1], r.from[2] * attacker.facing)
+        const origin = new T.Vector3(
+          r.from[0] * attacker.facing,
+          r.from[1],
+          r.from[2] * attacker.facing,
+        )
           .multiplyScalar(CELL)
           .add(tool.mesh.position)
           .applyQuaternion(turn)
@@ -577,8 +737,31 @@ export class Match {
         );
         if (!hit) continue;
         const owner = this.owner.get(hit.collider.handle);
-        if (owner && owner.rover === target && owner.part.active) hitParts.add(owner.part);
-        else if (!owner && this.terrain.bodies.includes(hit.collider))
+        if (owner && owner.rover === target && owner.part.active) {
+          hitParts.add(owner.part);
+          // Hit their weapon? Look past it: the part right behind takes the piercing share.
+          if (isTool(owner.part.cell.id) && PIERCE[tool.cell.id]) {
+            const skip = hit.collider.handle,
+              past = this.world.castRay(
+                new R.Ray(origin, forward),
+                hit.timeOfImpact + PIERCE_REACH,
+                true,
+                undefined,
+                undefined,
+                undefined,
+                attacker.body,
+                (c: R.Collider) => notMine(c) && c.handle !== skip,
+              ),
+              behind = past && this.owner.get(past.collider.handle);
+            if (
+              behind &&
+              behind.rover === target &&
+              behind.part.active &&
+              behind.part !== owner.part
+            )
+              pierced.add(behind.part);
+          }
+        } else if (!owner && this.terrain.bodies.includes(hit.collider))
           ground = origin.clone().addScaledVector(forward, hit.timeOfImpact);
       }
       // Land a hit only when the tool is ready (its timer is 0). The ATK is shared between the parts
@@ -589,12 +772,35 @@ export class Match {
           const clash = isTool(part.cell.id),
             amount = (stat.atk / hitParts.size) * (clash ? CLASH_FACTOR : 1);
           if (clash) attacker.clashAge = 0; // tells the AI it's stuck blade-to-blade
-          this.damage(target, part, amount, amount * TOOL_BOND_SHARE);
+          this.damage(target, part, amount, amount * TOOL_BOND_SHARE, clash);
         }
+        // piercing: part of the hit carries through the enemy weapon into what's behind it
+        const share = PIERCE[tool.cell.id] || 0;
+        for (const part of pierced)
+          if (!hitParts.has(part)) {
+            const amount = (stat.atk / Math.max(1, hitParts.size)) * share;
+            this.damage(target, part, amount, amount * TOOL_BOND_SHARE);
+          }
         attacker.energy = Math.max(0, attacker.energy - stat.energyPerHit);
         this.toolTimers.set(tool, stat.interval);
+        // battering ram: each hit shoves the target back (and the ram a little, the other way)
+        if (tool.cell.id === "ram") {
+          const push = Math.sign(target.x - attacker.x) || attacker.facing;
+          target.body.applyImpulse(
+            { x: push * RAM_KNOCKBACK, y: RAM_KNOCKBACK * 0.15, z: 0 },
+            true,
+          );
+          attacker.body.applyImpulse(
+            { x: -push * RAM_KNOCKBACK * 0.3, y: 0, z: 0 },
+            true,
+          );
+        }
       }
-      if (ground && (tool.cell.id === 'drill' || tool.cell.id === 'saw') && this.dirtCooldown <= 0) {
+      if (
+        ground &&
+        (tool.cell.id === "drill" || tool.cell.id === "saw") &&
+        this.dirtCooldown <= 0
+      ) {
         this.terrain.carve(ground.x);
         this.dirtCooldown = 0.13;
         attacker.energy = Math.max(0, attacker.energy - 0.5);
@@ -609,7 +815,11 @@ export class Match {
   crashes(dt: number) {
     // First copy the reports out, then apply damage (damage can remove colliders, which is not
     // safe to do while the engine is still handing us its list).
-    const found: { a: { rover: Rover; part: Live }; b: { rover: Rover; part: Live }; force: number }[] = [];
+    const found: {
+      a: { rover: Rover; part: Live };
+      b: { rover: Rover; part: Live };
+      force: number;
+    }[] = [];
     this.events.drainContactForceEvents((e) => {
       const a = this.owner.get(e.collider1()),
         b = this.owner.get(e.collider2());
@@ -622,9 +832,29 @@ export class Match {
       if (dmg <= 0) continue;
       // crashes mostly shake parts loose (bond stress) and only partly break them (HP)
       // weapons resist being shaken loose (TOOL_CRASH_BOND_FACTOR)
-      const shake = (part: Live) => dmg * (isTool(part.cell.id) ? TOOL_CRASH_BOND_FACTOR : 1);
-      this.damage(a.rover, a.part, dmg * CRASH_HP_SHARE, shake(a.part));
-      this.damage(b.rover, b.part, dmg * CRASH_HP_SHARE, shake(b.part));
+      const shake = (part: Live) =>
+        isTool(part.cell.id) ? TOOL_CRASH_BOND_FACTOR : 1;
+      // Who drove into whom? Closing speed of each machine toward the other.
+      const pa = a.rover.body.translation(),
+        pb = b.rover.body.translation(),
+        dx = Math.sign(pb.x - pa.x) || 1,
+        va = a.rover.body.linvel().x * dx,
+        vb = -b.rover.body.linvel().x * dx,
+        // only a REAL ram counts: one machine charging in (> 0.8 m/s) while the other isn't driving at it.
+        // Head-on (both closing) = both take the full crash, like two cars meeting.
+        aRams = va > 0.8 && vb < 0.3,
+        bRams = vb > 0.8 && va < 0.3;
+      // the rammer feels less of it; a RAM part hitting first hurts the other side more
+      const onA =
+          dmg *
+          (aRams ? RAMMER_SHARE : 1) *
+          (bRams && b.part.cell.id === "ram" ? RAM_CRASH_BONUS : 1),
+        onB =
+          dmg *
+          (bRams ? RAMMER_SHARE : 1) *
+          (aRams && a.part.cell.id === "ram" ? RAM_CRASH_BONUS : 1);
+      this.damage(a.rover, a.part, onA * CRASH_HP_SHARE, onA * shake(a.part));
+      this.damage(b.rover, b.part, onB * CRASH_HP_SHARE, onB * shake(b.part));
     }
   }
   /** Parts of the two machines that are really touching right now (from the physics engine's contacts). */
@@ -651,12 +881,29 @@ export class Match {
   }
   tick(dt = STEP) {
     for (const r of [this.player, this.enemy]) r.clashAge += dt;
-    if (this.paused || this.result) return;
+    if (this.paused) return;
+    if (this.result) {
+      // The fight is decided: no more damage, both machines roll to a stop and loose parts finish falling.
+      this.finish += dt;
+      const stop = { drive: 0, tool: false, boost: false };
+      this.player.drive(stop, dt, this.terrain);
+      this.enemy.drive(stop, dt, this.terrain);
+      this.world.step(this.events);
+      this.events.drainContactForceEvents(() => {});
+      this.moveDebris(dt);
+      this.player.sync();
+      this.enemy.sync();
+      return;
+    }
     this.elapsed += dt;
     this.time = Math.max(0, this.time - dt);
     this.lastHit = Math.max(0, this.lastHit - dt);
     this.dirtCooldown -= dt;
-    this.player.drive(this.auto ? this.ai(this.player, this.enemy, dt) : this.input, dt, this.terrain);
+    this.player.drive(
+      this.auto ? this.ai(this.player, this.enemy, dt) : this.input,
+      dt,
+      this.terrain,
+    );
     this.enemy.drive(this.ai(this.enemy, this.player, dt), dt, this.terrain);
     this.world.step(this.events);
     // tool hits: each machine's tool timers tick down in its own strike() call
@@ -664,9 +911,18 @@ export class Match {
     this.strike(this.enemy, this.player, dt);
     this.crashes(dt);
     // forget hits that are too old to show as floating numbers
-    while (this.hits.length && this.elapsed - this.hits[0].time > HIT_MARK_SECONDS) this.hits.shift();
-    const p = this.player,
-      e = this.enemy;
+    while (
+      this.hits.length &&
+      this.elapsed - this.hits[0].time > HIT_MARK_SECONDS
+    )
+      this.hits.shift();
+    this.moveDebris(dt);
+    this.player.sync();
+    this.enemy.sync();
+    this.decide();
+  }
+  /** Age broken-off parts, remove old ones, and move their meshes with their physics bodies. */
+  moveDebris(dt: number) {
     for (let i = this.debris.length - 1; i >= 0; i--) {
       let d = this.debris[i];
       d.time -= dt;
@@ -681,13 +937,11 @@ export class Match {
         d.mesh.quaternion.set(q.x, q.y, q.z, q.w);
       }
     }
-    p.sync();
-    e.sync();
-    this.decide();
   }
   /** How many damage-dealing parts (ram / drill / saw) a machine still has on. */
   weapons(rover: Rover) {
-    return rover.active.filter((part) => (BY_ID[part.cell.id].atk || 0) > 0).length;
+    return rover.active.filter((part) => (BY_ID[part.cell.id].atk || 0) > 0)
+      .length;
   }
   /**
    * End-of-match rules, checked every step (first one that applies wins):
@@ -703,28 +957,33 @@ export class Match {
       e = this.enemy;
     if (p.core.hp <= 0 || e.core.hp <= 0) {
       this.result = resultFor(p.core.hp, e.core.hp, p.remaining, e.remaining);
-      this.reason = p.core.hp <= 0 && e.core.hp <= 0 ? 'Both cores destroyed' : 'Core destroyed';
+      this.reason =
+        p.core.hp <= 0 && e.core.hp <= 0
+          ? "Both cores destroyed"
+          : "Core destroyed";
       return;
     }
     const pw = this.weapons(p),
       ew = this.weapons(e),
-      lostAll = (this.armedAtStart.get(p) && pw === 0) || (this.armedAtStart.get(e) && ew === 0);
+      lostAll =
+        (this.armedAtStart.get(p) && pw === 0) ||
+        (this.armedAtStart.get(e) && ew === 0);
     if (lostAll) {
       if (pw === 0 && ew === 0) {
-        this.result = 'DRAW';
-        this.reason = 'Both machines lost their weapons';
+        this.result = "DRAW";
+        this.reason = "Both machines lost their weapons";
       } else if (pw > 0) {
-        this.result = 'VICTORY';
-        this.reason = 'Rival has no weapons left';
+        this.result = "VICTORY";
+        this.reason = "Rival has no weapons left";
       } else {
-        this.result = 'DEFEAT';
-        this.reason = 'Your machine has no weapons left';
+        this.result = "DEFEAT";
+        this.reason = "Your machine has no weapons left";
       }
       return;
     }
     if (this.time <= 0) {
       this.result = resultFor(p.core.hp, e.core.hp, p.remaining, e.remaining);
-      this.reason = 'Time up · more HP left wins';
+      this.reason = "Time up · more HP left wins";
     }
   }
   dispose() {

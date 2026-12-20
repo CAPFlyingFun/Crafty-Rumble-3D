@@ -9,7 +9,7 @@
  *     (a contact force). Force above CRASH_FORCE_THRESHOLD turns into damage; gentle pushing does nothing.
  * In both cases the part that is hit blocks some of it with its `defense`.
  */
-import { BY_ID, partStats, type PartId } from './catalog';
+import { BY_ID, partStats, type PartId } from "./catalog";
 
 /**
  * Crash force (in physics force units, about "newtons") that counts as a real hit.
@@ -35,6 +35,30 @@ export const TOOL_BOND_SHARE = 0.15;
 export const TOOL_CRASH_BOND_FACTOR = 0.5;
 /** Weapon clash: when a tool hits the enemy's TOOL, sparks fly but only this share of the damage lands (25%). */
 export const CLASH_FACTOR = 0.25;
+/**
+ * Piercing (v0.1.7 playtest): when a tool hits the enemy's weapon, the weapon takes the 25% clash share,
+ * and this share of the hit carries THROUGH to the part right behind it. Drills punch through best,
+ * saws a bit less, a ram mostly just bashes.
+ */
+export const PIERCE: Partial<Record<PartId, number>> = {
+  drill: 0.4,
+  saw: 0.3,
+  ram: 0.3,
+};
+/** How far (m) past the enemy weapon a piercing hit can still reach. */
+export const PIERCE_REACH = 0.9;
+/**
+ * Crashes are not equal: the machine that drives INTO the other (the faster one closing in) takes only
+ * this share of the crash damage, like a real rammer. A rammer hitting with its RAM part does
+ * RAM_CRASH_BONUS × damage to whatever it slams into.
+ */
+export const RAMMER_SHARE = 0.5,
+  RAM_CRASH_BONUS = 1.5;
+/**
+ * A ram is a battering weapon: every ram hit also SHOVES the other machine back (impulse, N·s),
+ * breaking a drill or saw's grinding contact. That's the ram's answer to stronger tools.
+ */
+export const RAM_KNOCKBACK = 3.2;
 /** Is this part a weapon (ram / drill / saw)? */
 export const isTool = (id: PartId) => (BY_ID[id].atk || 0) > 0;
 
@@ -59,12 +83,20 @@ export function crashDamage(force: number, dt: number) {
 /** A tool's numbers at an upgrade level: damage per hit, seconds between hits, energy per hit. */
 export function toolStats(id: PartId, level = 1) {
   const s = partStats(id, level);
-  return { atk: s.atk, interval: s.hitsPerSec > 0 ? 1 / s.hitsPerSec : Infinity, energyPerHit: s.energyPerHit };
+  return {
+    atk: s.atk,
+    interval: s.hitsPerSec > 0 ? 1 / s.hitsPerSec : Infinity,
+    energyPerHit: s.energyPerHit,
+  };
 }
 /** One recent hit, for floating damage numbers: where (world x/y), how much, and when (match seconds). */
 export interface HitMark {
   x: number;
   y: number;
+  z: number;
+  /** Which machine took it (player = you) and whether it was a weapon-on-weapon clash. */
+  who: "player" | "enemy";
+  clash: boolean;
   amount: number;
   time: number;
 }

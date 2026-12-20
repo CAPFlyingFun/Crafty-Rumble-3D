@@ -10,8 +10,8 @@
  * Hills and real voxel digging come back later. For now `carve()` only makes a small dirt
  * scuff mark (a shallow visual dip) — the physics ground stays perfectly flat so it can't trip anyone.
  */
-import * as R from '@dimforge/rapier3d-compat';
-import * as T from 'three';
+import * as R from "@dimforge/rapier3d-compat";
+import * as T from "three";
 export const COL = 0.48, // width of one visual dirt slice
   HALF = 24, // the ground (and its look) runs from x = -HALF to x = +HALF, well past the end walls
   WIDTH = Math.ceil((HALF * 2) / COL);
@@ -28,7 +28,9 @@ export const seed = (n: number) => {
 export const initialHeight = (_x: number) => 0;
 export class Terrain {
   /** Visual height of each dirt slice (0 = flat; a little below 0 where it was scuffed). */
-  h = Array.from({ length: WIDTH }, (_, i) => initialHeight(-HALF + (i + 0.5) * COL));
+  h = Array.from({ length: WIDTH }, (_, i) =>
+    initialHeight(-HALF + (i + 0.5) * COL),
+  );
   /** Every ground/wall collider (tool rays use this list to know they hit the ground). */
   bodies: R.Collider[] = [];
   group = new T.Group();
@@ -41,7 +43,9 @@ export class Terrain {
     // The floor box is 3 units thick and its top face sits at y = 0. It goes from z = -2 to z = +2.
     this.bodies.push(
       world.createCollider(
-        R.ColliderDesc.cuboid(HALF + 2, 1.5, 2.0).setTranslation(0, -1.5, 0).setFriction(1.0),
+        R.ColliderDesc.cuboid(HALF + 2, 1.5, 2.0)
+          .setTranslation(0, -1.5, 0)
+          .setFriction(1.0),
       ),
     );
     // Walls: tall thin boxes just outside ±ARENA_HALF.
@@ -73,7 +77,11 @@ export class Terrain {
     tex.needsUpdate = true;
     tex.magFilter = T.LinearFilter;
     tex.minFilter = T.LinearFilter;
-    const mat = new T.MeshStandardMaterial({ color: 0xffffff, map: tex, roughness: 0.98 });
+    const mat = new T.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tex,
+      roughness: 0.98,
+    });
     // One box per dirt slice (drawn all at once with an InstancedMesh, which is fast).
     this.columns = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), mat, WIDTH);
     this.columns.receiveShadow = true;
@@ -87,12 +95,19 @@ export class Terrain {
     this.surface.receiveShadow = true;
     this.group.add(this.surface);
     // Grass tuft = two crossed thin triangles.
-    const gm = new T.MeshStandardMaterial({ color: 0xffffff, side: T.DoubleSide, roughness: 1 });
+    const gm = new T.MeshStandardMaterial({
+      color: 0xffffff,
+      side: T.DoubleSide,
+      roughness: 1,
+    });
     const geo = new T.BufferGeometry();
     geo.setAttribute(
-      'position',
+      "position",
       new T.Float32BufferAttribute(
-        [-0.038, 0, 0, 0.038, 0, 0, 0, 0.28, 0, 0, 0, -0.038, 0, 0, 0.038, 0, 0.28, 0],
+        [
+          -0.038, 0, 0, 0.038, 0, 0, 0, 0.28, 0, 0, 0, -0.038, 0, 0, 0.038, 0,
+          0.28, 0,
+        ],
         3,
       ),
     );
@@ -100,13 +115,45 @@ export class Terrain {
     this.grass = new T.InstancedMesh(geo, gm, WIDTH * 6);
     this.grass.frustumCulled = false;
     this.group.add(this.grass);
-    // Simple wooden end barriers so the walls are visible if a machine reaches them.
-    const wallMat = new T.MeshStandardMaterial({ color: 0x8a6239, roughness: 0.9 });
+    // End barriers: stacked wooden crates just OUTSIDE ±ARENA_HALF (their inner face is the wall),
+    // so a machine pushed to the end visibly bumps into something solid instead of a thin floating post.
+    const wood = new T.MeshStandardMaterial({
+        color: 0xa8743f,
+        roughness: 0.85,
+      }),
+      slat = new T.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
+    const crate = (w: number, h: number, d: number) => {
+      const g = new T.Group(),
+        box = new T.Mesh(new T.BoxGeometry(w, h, d), wood);
+      box.castShadow = box.receiveShadow = true;
+      g.add(box);
+      // dark frame slats on the front face and edges, like a real crate
+      for (const y of [-h / 2 + 0.06, h / 2 - 0.06]) {
+        const s = new T.Mesh(new T.BoxGeometry(w + 0.02, 0.1, d + 0.02), slat);
+        s.position.y = y;
+        g.add(s);
+      }
+      for (const x of [-w / 2 + 0.06, w / 2 - 0.06]) {
+        const s = new T.Mesh(new T.BoxGeometry(0.1, h, d + 0.02), slat);
+        s.position.x = x;
+        g.add(s);
+      }
+      const brace = new T.Mesh(
+        new T.BoxGeometry(Math.hypot(w, h) - 0.2, 0.09, 0.02),
+        slat,
+      );
+      brace.rotation.z = Math.atan2(h, w);
+      brace.position.z = d / 2 + 0.01;
+      g.add(brace);
+      return g;
+    };
     for (const side of [-1, 1]) {
-      const wall = new T.Mesh(new T.BoxGeometry(0.3, 1.4, 4), wallMat);
-      wall.position.set(side * (ARENA_HALF + 0.15), 0.7, 0);
-      wall.castShadow = wall.receiveShadow = true;
-      this.group.add(wall);
+      const low = crate(1.3, 1.15, 1.7);
+      low.position.set(side * (ARENA_HALF + 0.65), 0.575, 0);
+      const top = crate(0.95, 0.85, 1.3);
+      top.position.set(side * (ARENA_HALF + 0.85), 1.15 + 0.425, -0.1);
+      top.rotation.y = side * 0.12;
+      this.group.add(low, top);
     }
     this.updateGeometry(0);
   }
@@ -116,7 +163,9 @@ export class Terrain {
   }
   /** Ground height under x (0 on the flat arena, a little lower where scuffed). */
   at(x: number) {
-    return this.h[Math.max(0, Math.min(WIDTH - 1, Math.floor((x + HALF) / COL)))];
+    return this.h[
+      Math.max(0, Math.min(WIDTH - 1, Math.floor((x + HALF) / COL)))
+    ];
   }
   /**
    * A tool scraped the ground at x: make a small dirt scuff there (visual only, max MAX_SCUFF deep).
@@ -148,14 +197,18 @@ export class Terrain {
       o.scale.set(COL + 0.006, 0.053, 4.007);
       o.updateMatrix();
       this.surface.setMatrixAt(i, o.matrix);
-      c.setHex(this.h[i] < initialHeight(this.x(i)) - 0.03 ? 0xa07c50 : 0x82984c);
+      c.setHex(
+        this.h[i] < initialHeight(this.x(i)) - 0.03 ? 0xa07c50 : 0x82984c,
+      );
       c.multiplyScalar(0.91 + seed(i + 77) * 0.14);
       this.surface.setColorAt(i, c);
     }
     this.surface.instanceMatrix.needsUpdate = true;
-    if (this.surface.instanceColor) this.surface.instanceColor.needsUpdate = true;
+    if (this.surface.instanceColor)
+      this.surface.instanceColor.needsUpdate = true;
     this.columns.instanceMatrix.needsUpdate = true;
-    if (this.columns.instanceColor) this.columns.instanceColor.needsUpdate = true;
+    if (this.columns.instanceColor)
+      this.columns.instanceColor.needsUpdate = true;
     // Short grass tufts, only BEHIND the machines (z between -1.0 and -1.95), gently swaying.
     let n = 0;
     for (let i = 0; i < WIDTH; i++) {
@@ -164,7 +217,11 @@ export class Terrain {
         const n0 = i * 100 + j,
           z = -(1.0 + seed(n0 + 1) * 0.95);
         o.position.set(this.x(i) + (seed(n0) - 0.5) * COL, this.h[i], z);
-        o.rotation.set(0, seed(n0 + 2) * 6.28, 0.09 * Math.sin(t * 2 + this.x(i)));
+        o.rotation.set(
+          0,
+          seed(n0 + 2) * 6.28,
+          0.09 * Math.sin(t * 2 + this.x(i)),
+        );
         o.scale.setScalar(0.5 + seed(n0 + 4) * 0.9);
         o.updateMatrix();
         this.grass.setMatrixAt(n, o.matrix);

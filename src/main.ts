@@ -10,6 +10,9 @@
  * The 3D canvas is ONE element that gets moved into whichever screen needs it.
  */
 import * as R from '@dimforge/rapier3d-compat';
+import { Vector3 } from 'three';
+import { setAISalt } from './ai';
+import type { HitMark } from './combat';
 import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,ready,copyCells,rank,stats,reward,fresh,partStats} from './catalog';
 import {View} from './view';
 import {WorkshopEditor,type EditorMode} from './editor';
@@ -234,6 +237,7 @@ function arena(){const auto=driving()==='auto';return `<div class="screen arena"
  <div class="scene" id="canvasMount"></div>
  <div class="hud">${plate('you')}<div class="timer lil" id="time">2:00</div>${plate('rival')}</div>
  <div class="hud-right"><button class="chip ${auto?'on':''}" data-mode="${auto?'manual':'auto'}">AUTO ${auto?'ON':'OFF'}</button><button class="icon-btn small" data-act="pause" aria-label="${match?.paused?'Resume':'Pause'}">${match?.paused?ICON.play:ICON.pause}</button></div>
+ <div class="dmg-layer" id="dmg"></div>
  <div class="fps" id="fps">${fps||'--'} FPS</div>
  ${auto?`<button class="ai-pill" data-mode="manual">AI is driving · tap to drive</button>`:`<div class="pad left"><button data-hold="reverse" aria-label="Reverse">${ICON.left}</button><button data-hold="forward" aria-label="Forward">${ICON.right}</button></div>`}
  <div class="pad right">
@@ -241,7 +245,7 @@ function arena(){const auto=driving()==='auto';return `<div class="screen arena"
   ${auto?'':'<button class="boost lil" data-hold="boost">BOOST</button><button class="tool lil" data-hold="tool">TOOL</button>'}
  </div>
  ${match?.paused&&!match.result?`<div class="pause-cover"><div class="card pause-card"><h2 class="lil">Paused</h2><button class="btn green lil" data-act="pause">Resume</button><button class="btn dark" data-act="quit">Leave battle</button></div></div>`:''}
- ${match?.result?results():''}
+ ${match?.result&&match.finish>=FINISH_SHOW?results():''}
 </div>`}
 
 // ───────────── RESULTS ─────────────
@@ -296,7 +300,7 @@ function setEdit(mode:EditorMode){editMode=mode;editor?.reset();render()}
 function buy(id:PartId){const p=BY_ID[id];if(!p||!available(id)||save.credits<p.price)return;save.credits-=p.price;save.inventory[id]=owned(id)+1;persist();toast(p.name+' purchased');render()}
 function upgrade(id:PartId){const p=BY_ID[id],lv=save.levels[id]||1,cost=Math.max(20,p.price)*lv;if(owned(id)&&available(id)&&lv<10&&save.credits>=cost){save.credits-=cost;save.levels[id]=lv+1;persist();render();toast(p.name+' upgraded to LV '+(lv+1))}}
 function start(test=false){editor?.reset();if(!readyPhysics||!view)return toast('Physics or graphics are not available');const err=ready(blueprint());if(err)return toast(err);
- held.clear();testDrive=test;lastRewards=null;match=new Match(blueprint(),save.levels,rank(save.xp));match.auto=driving()==='auto';rewarded=false;view.setMatch(match);page='arena';render()}
+ held.clear();testDrive=test;lastRewards=null;setAISalt(Date.now()%100000);koShown=false;dmgSeen=new WeakSet();dmgBucket={};match=new Match(blueprint(),save.levels,rank(save.xp));match.auto=driving()==='auto';rewarded=false;view.setMatch(match);page='arena';render()}
 function leave(to:Page='home'){if(match){view?.setMatch(null);match=null}testDrive=false;page=to}
 // Chests: tap to start unlocking (one at a time), tap again when ready to open
 function chest(i:number){const c=save.chests[i];if(!c)return;const now=Date.now();
@@ -393,12 +397,35 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&match&&!ma
 // Refresh chest timers on the home screen once a minute
 setInterval(()=>{if(page==='home'&&!settings&&!paletteDrag)render()},60000);
 
+// ───────────── Finish moment ─────────────
+// When a fight is decided, the world keeps moving for FINISH_SHOW seconds (the broken weapon falls,
+// machines roll to a stop) under a big banner, so you SEE why it ended before the results card.
+const FINISH_SHOW=1.6;let koShown=false;
+function ko(){const scr=document.querySelector('.arena');if(!scr||!match)return;const r=match.result,el=document.createElement('div');
+ el.className=`ko-banner lil ${r==='VICTORY'?'win':r==='DEFEAT'?'lose':'draw'}`;
+ el.innerHTML=`<b>${r==='VICTORY'?'K.O.!':r==='DEFEAT'?'OUCH!':'STALEMATE!'}</b><small>${text(match.reason)}</small>`;scr.appendChild(el)}
+
+// ───────────── Floating damage numbers ─────────────
+// Hits from Match.hits are summed per machine for a quarter second, then pop up as one number over
+// where they landed: red over you, gold over the rival, small grey "clink" when weapons clash.
+let dmgSeen=new WeakSet<HitMark>(),dmgBucket:Partial<Record<'player'|'enemy',{sum:number,x:number,y:number,z:number,clash:boolean,start:number}>>={};
+function damageNumbers(){if(!match||!view)return;const layer=$('dmg');if(!layer)return;
+ for(const h of match.hits){if(dmgSeen.has(h))continue;dmgSeen.add(h);const b=dmgBucket[h.who];
+  if(b){b.sum+=h.amount;b.clash=b.clash&&h.clash;if(h.amount>=1){b.x=h.x;b.y=h.y;b.z=h.z}}
+  else dmgBucket[h.who]={sum:h.amount,x:h.x,y:h.y,z:h.z,clash:h.clash,start:match.elapsed}}
+ const w=layer.clientWidth,hgt=layer.clientHeight;
+ for(const who of ['player','enemy'] as const){const b=dmgBucket[who];if(!b||(match.elapsed-b.start<.25&&!match.result))continue;delete dmgBucket[who];
+  if(b.sum<1)continue;const v=new Vector3(b.x,b.y+.35,b.z).project(view.camera),el=document.createElement('span');
+  el.className=`dmg ${who==='player'?'dmg-you':'dmg-rival'}${b.clash?' dmg-clash':''}${b.sum>=10?' dmg-big':''}`;el.textContent=b.clash?`clink -${Math.round(b.sum)}`:`-${Math.round(b.sum)}`;
+  el.style.left=`${((v.x+1)/2*w+(Math.random()-.5)*18).toFixed(0)}px`;el.style.top=`${((1-v.y)/2*hgt).toFixed(0)}px`;layer.appendChild(el);setTimeout(()=>el.remove(),950)}}
+
 // ───────────── Game loop ─────────────
 let accum=0,last=performance.now(),lastHud=0;
 function loop(now:number){const dt=Math.min(.12,(now-last)/1000);last=now;
  if(match&&page==='arena'){accum+=dt;let steps=0;while(accum>=STEP&&steps<7){match.tick(STEP);accum-=STEP;steps++}
-  if(match.result&&!rewarded){payout();render()}
-  if(now-lastHud>120){hud();lastHud=now}}
+  if(match.result&&!koShown){koShown=true;ko()}
+  if(match.result&&!rewarded&&match.finish>=FINISH_SHOW){payout();render()}
+  damageNumbers();if(now-lastHud>120){hud();lastHud=now}}
  if(view&&canvas.isConnected)view.render(now);requestAnimationFrame(loop)}
 async function init(){
  try{view=new View(canvas);

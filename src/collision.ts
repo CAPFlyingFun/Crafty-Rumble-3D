@@ -41,8 +41,18 @@ function hullPoints(id:PartId):Float32Array{
    if(seen.has(k))continue;seen.add(k);pts.push(v.x,v.y,v.z);
   }
  });
- const out=new Float32Array(pts);hullCache.set(id,out);return out;
+ const raw=new Float32Array(pts),out=BLOCKY[id]?boxOf(raw):raw;hullCache.set(id,out);return out;
 }
+/**
+ * The toothpick ram's bundle of pointy spikes made a pointy hull: when two rams met tip to tip, the
+ * physics engine always let the same side slip on top and win the shove. A ram now collides as a
+ * flat-faced block the size of its spike bundle (still exactly where the toothpicks are), so a
+ * head-on ram fight is a fair face-to-face push.
+ */
+const BLOCKY:Partial<Record<PartId,true>>={ram:true};
+function boxOf(points:Float32Array){const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+ for(let i=0;i<points.length;i+=3)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],points[i+k]);hi[k]=Math.max(hi[k],points[i+k])}
+ const out:number[]=[];for(const x of [lo[0],hi[0]])for(const y of [lo[1],hi[1]])for(const z of [lo[2],hi[2]])out.push(x,y,z);return new Float32Array(out)}
 /** Rival machines face the other way (the model is turned 180° around Y), so mirror x and z. */
 function faced(points:Float32Array,face:number){if(face>0)return points;const p=new Float32Array(points);for(let i=0;i<p.length;i+=3){p[i]=-p[i];p[i+2]=-p[i+2]}return p}
 

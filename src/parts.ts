@@ -33,7 +33,7 @@ export const WHEELS:Partial<Record<PartId,{radius:number;halfWidth:number}>>={
  * Each ray starts at `from` and runs forward `length`. Only what a ray actually touches takes damage.
  */
 export const TOOLS:Partial<Record<PartId,{rays:{from:[number,number,number];length:number}[]}>>={
- ram:{rays:[{from:[-.05,.2,0],length:.9},{from:[-.05,-.2,0],length:.9},{from:[-.05,0,.28],length:.9},{from:[-.05,0,-.28],length:.9}]},
+ ram:{rays:[{from:[-.05,0,0],length:.92},{from:[-.05,.2,0],length:.9},{from:[-.05,-.2,0],length:.9},{from:[-.05,0,.28],length:.9},{from:[-.05,0,-.28],length:.9}]},
  drill:{rays:[{from:[-.1,0,0],length:1.05},{from:[-.1,.22,0],length:.75},{from:[-.1,-.22,0],length:.75}]},
  saw:{rays:[{from:[.2,0,0],length:.62},{from:[.2,.32,0],length:.5},{from:[.2,-.32,0],length:.5}]}
 };

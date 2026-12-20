@@ -252,3 +252,22 @@ body.dragging-part{cursor:grabbing}
   .build-seg button{height:28px}
 }
 .result-reason{font-weight:900;font-size:14px;color:#DDE5F6;margin-top:-2px;text-shadow:0 1px 2px #0008}
+
+/* floating damage numbers (v0.1.7) */
+.dmg-layer{position:absolute;inset:0;pointer-events:none;z-index:1;overflow:hidden}
+.dmg{position:absolute;transform:translate(-50%,-50%);font-family:'Lilita One',system-ui,sans-serif;font-size:20px;color:#ff5a4e;
+ text-shadow:0 2px 0 #3a0d0d,0 0 3px #000;animation:dmgPop .95s ease-out forwards;white-space:nowrap}
+.dmg.dmg-rival{color:#ffd23f;text-shadow:0 2px 0 #4a3300,0 0 3px #000}
+.dmg.dmg-big{font-size:27px}
+.dmg.dmg-clash{color:#d9e2ec;font-size:14px;text-shadow:0 1px 0 #223,0 0 3px #000}
+@keyframes dmgPop{0%{opacity:0;transform:translate(-50%,-30%) scale(.6)}15%{opacity:1;transform:translate(-50%,-60%) scale(1.15)}
+ 100%{opacity:0;transform:translate(-50%,-190%) scale(1)}}
+
+/* finish moment banner (v0.1.7) */
+.ko-banner{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);z-index:3;pointer-events:none;text-align:center;
+ animation:koIn .35s cubic-bezier(.2,1.6,.4,1) both}
+.ko-banner b{display:block;font-size:64px;line-height:1;color:#ffd23f;text-shadow:0 5px 0 #7a3d00,0 0 14px rgba(0,0,0,.55);letter-spacing:2px}
+.ko-banner.lose b{color:#ff6b5e;text-shadow:0 5px 0 #5a1010,0 0 14px rgba(0,0,0,.55)}
+.ko-banner.draw b{color:#e8eef5;text-shadow:0 5px 0 #2b3550,0 0 14px rgba(0,0,0,.55)}
+.ko-banner small{display:inline-block;margin-top:8px;padding:4px 14px;border-radius:999px;background:rgba(15,24,48,.82);color:#fff;font-size:17px}
+@keyframes koIn{0%{opacity:0;transform:translate(-50%,-50%) scale(2.2)}100%{opacity:1;transform:translate(-50%,-50%) scale(1)}}
