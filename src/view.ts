@@ -4,6 +4,9 @@ import { createPart } from './parts';
 import { tickPartAnimations } from './partkit'; // ── parts ──
 import { type Match } from './simulation';
 import { seed } from './terrain';
+// ── sky: procedural sky, weather, lights & fog for the arena ──
+import { Atmosphere } from './atmosphere';
+// ── end sky ──
 function texTree() {
   let canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -27,21 +30,7 @@ function texTree() {
   t.colorSpace = T.SRGBColorSpace;
   return t;
 }
-function makeSky() {
-  const c = document.createElement('canvas');
-  c.width = 8;
-  c.height = 512;
-  const ctx = c.getContext('2d')!,
-    g = ctx.createLinearGradient(0, 0, 0, 512);
-  g.addColorStop(0, '#669db8');
-  g.addColorStop(0.48, '#badad7');
-  g.addColorStop(1, '#f0e4c4');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 8, 512);
-  const t = new T.CanvasTexture(c);
-  t.colorSpace = T.SRGBColorSpace;
-  return t;
-}
+// ── sky: the old painted gradient sky (makeSky) was replaced by src/atmosphere/sky.ts ──
 export class View {
   renderer: T.WebGLRenderer;
   scene = new T.Scene();
@@ -72,6 +61,11 @@ export class View {
   private height = 0;
   private sun: T.DirectionalLight;
   private sparks: T.Points;
+  // ── sky: the sky light is kept so the weather can recolour it; the Atmosphere owns sky/weather/fog ──
+  private hemi: T.HemisphereLight;
+  atmosphere: Atmosphere;
+  private sunOffset = new T.Vector3();
+  // ── end sky ──
   constructor(public canvas: HTMLCanvasElement) {
     this.renderer = new T.WebGLRenderer({
       canvas,
@@ -85,7 +79,10 @@ export class View {
     this.renderer.outputColorSpace = T.SRGBColorSpace;
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.scene.add(new T.HemisphereLight(0xdcecf3, 0x746c4e, 2.1));
+    // ── sky: (kept in a field so the Atmosphere can tint it per weather) ──
+    this.hemi = new T.HemisphereLight(0xdcecf3, 0x746c4e, 2.1);
+    this.scene.add(this.hemi);
+    // ── end sky ──
     this.sun = new T.DirectionalLight(0xffe8c3, 2.7);
     this.sun.position.set(-8, 12, 8);
     this.sun.castShadow = true;
@@ -93,6 +90,10 @@ export class View {
     Object.assign(this.sun.shadow.camera, { left: -13, right: 13, top: 10, bottom: -10, near: 0.5, far: 45 });
     this.sun.shadow.bias = -0.0003;
     this.scene.add(this.sun, this.sun.target);
+    // ── sky: procedural sky + weather (arena only; Workshop/Home keep their own lighting) ──
+    this.atmosphere = new Atmosphere(this.scene, this.renderer, this.sun, this.hemi);
+    (globalThis as { __sky?: Atmosphere }).__sky = this.atmosphere; // debug: __sky.setWeather('rain')
+    // ── end sky ──
     this.scene.add(this.workshop, this.environment);
     const sg = new T.BufferGeometry();
     sg.setAttribute('position', new T.Float32BufferAttribute(new Float32Array(36), 3));
@@ -141,12 +142,7 @@ export class View {
     this.stand.add(ring);
   }
   buildEnv() {
-    const back = new T.Mesh(
-      new T.PlaneGeometry(140, 80),
-      new T.MeshBasicMaterial({ map: makeSky(), depthWrite: false }),
-    );
-    back.position.set(0, 17, -36);
-    this.environment.add(back);
+    // ── sky: the flat painted backdrop plane was removed; src/atmosphere draws the sky now ──
     for (let layer = 0; layer < 3; layer++) {
       const g = new T.BufferGeometry(),
         vs: number[] = [];
@@ -209,6 +205,9 @@ export class View {
     this.environment.visible = mode === 'arena';
     this.scene.background = new T.Color(mode === 'workshop' ? 0x0c1424 : 0xabc9ce);
     this.scene.fog = mode === 'arena' ? new T.Fog(0xb9d1cd, 18, 48) : new T.Fog(0x0c1424, 13, 29);
+    // ── sky: in the arena the Atmosphere takes over the fog and lights (and gives them back in the Workshop) ──
+    this.atmosphere.setActive(mode === 'arena');
+    // ── end sky ──
   }
   setBlueprint(cells: Cell[]) {
     this.vehicle.clear();
@@ -235,6 +234,7 @@ export class View {
       this.scene.add(match.scene);
       this.camX = (match.player.x + match.enemy.x) / 2;
       this.camSize = 2.6;
+      this.atmosphere.startBattle(); // ── sky: each battle gets its own weather ──
       this.setMode('arena');
     } else this.setMode('workshop');
   }
@@ -293,7 +293,10 @@ export class View {
       let y = Math.max(0.8, (p.y + e.y) * 0.5);
       this.camera.position.set(this.camX, y + 3.0, 12);
       this.camera.lookAt(this.camX, y - 0.5, 0);
-      this.sun.position.set(this.camX - 6, 12, 8);
+      // ── sky: the sun comes from where the weather puts it (lower and warmer at golden hour) ──
+      this.atmosphere.sunOffset(this.sunOffset);
+      this.sun.position.set(this.camX + this.sunOffset.x, this.sunOffset.y, this.sunOffset.z);
+      // ── end sky ──
       this.sun.target.position.set(this.camX, 0, 0);
       if (this.frame % 5 === 0) this.match.terrain.updateGeometry(this.clock, detail);
     } else half = 3;
@@ -313,6 +316,13 @@ export class View {
     this.camera.top = half;
     this.camera.bottom = -half;
     this.camera.updateProjectionMatrix();
+    // ── sky: weather, sky and effects follow the camera; fewer clouds/particles at lower detail ──
+    if (this.mode === 'arena' && this.match) {
+      this.atmosphere.setQuality(detail < 0.6 ? 'low' : detail < 0.85 ? 'med' : 'high');
+      this.camera.updateMatrixWorld();
+      this.atmosphere.update(dt, this.camera, this.camX, 0);
+    }
+    // ── end sky ──
     this.renderer.shadowMap.enabled = detail > 0.6;
     tickPartAnimations(now); // ── parts: motor gears, wind-up keys, battery LEDs ──
     this.renderer.render(this.scene, this.camera);
