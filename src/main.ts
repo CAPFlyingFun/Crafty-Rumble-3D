@@ -31,7 +31,7 @@ import {SIZE_CLASSES,SIZE_BY_ID,validateClass,classPlayable,DEFAULT_CLASS,type S
 import {initGraphics,getGraphics,setGraphics,onFps,perfFrame,averageFps,type QualitySetting} from './perf';
 import './style.css';
 
-const VERSION='v0.1.13';
+const VERSION='v0.1.14';
 const app=document.getElementById(import.meta.env.MODE==='inline'?'cr-inline-root-011':'app') as HTMLDivElement;
 const STORE='crafty-rumble-v0.1';
 
@@ -86,6 +86,8 @@ type Page='home'|'garage'|'arena'|'shop';
 let page:Page='home',sandbox=false,testDrive=false,selection:PartId='sugar';
 let editMode:EditorMode=save.build==='Fixed'?'replace':'place';
 let category:'Frame'|'Drive'|'Power'|'Tool'='Frame',sideTab:'parts'|'commander'='parts',shopTab:'parts'|'upgrades'='parts';
+/** lead (v0.1.14): which part type the Shop shows (Parts and Upgrades are both grouped by type). */
+let shopCat:'Frame'|'Drive'|'Power'|'Tool'='Frame';
 let settings=false,fps=0,match:Match|null=null,rewarded=false,toastTimer=0,readyPhysics=false,view:View|null=null,webGLError='';
 // ── ai: results summary, the current rival, and which progression sheet is open ──
 let lastRewards:ReturnType<typeof applyMatch>|null=null;
@@ -348,7 +350,9 @@ function results(){const r=match!.result!,title=r==='VICTORY'?'VICTORY!':r==='DE
 // ───────────── SHOP ─────────────
 function shop(){const upgrade=shopTab==='upgrades';return `<div class="screen shop">
  <div class="topbar"><div class="row-gap"><button class="icon-btn" data-page="home" aria-label="Back to home">${ICON.back}</button><h1 class="lil">Shop</h1><div class="tabs2 inline"><button data-shop="parts" class="${!upgrade?'on':''}">Parts</button><button data-shop="upgrades" class="${upgrade?'on':''}">Upgrades</button></div></div><div class="row-gap">${currencies()}</div></div>
- <div class="shop-grid">${PARTS.filter(p=>p.id!=='core'||upgrade).map(p=>{const lv=save.levels[p.id]||1,cost=Math.max(20,p.price)*lv,ok=available(p.id),
+ <!-- lead (v0.1.14): pick a part type (same groups as the Workshop); unlocked parts first, then by Trophy Road tier and price -->
+ <div class="cats shop-cats">${(['Frame','Drive','Power','Tool'] as const).map(k=>`<button data-shopcat="${k}" class="${shopCat===k?'on':''}">${CAT_LABEL[k]} <small>${PARTS.filter(p=>p.category===k&&(p.id!=='core'||upgrade)).length}</small></button>`).join('')}</div>
+ <div class="shop-grid">${PARTS.filter(p=>(p.id!=='core'||upgrade)&&p.category===shopCat).sort((a,b)=>(+!available(a.id))-(+!available(b.id))||a.unlock-b.unlock||a.price-b.price).map(p=>{const lv=save.levels[p.id]||1,cost=Math.max(20,p.price)*lv,ok=available(p.id),
   dis=!ok||save.credits<(upgrade?cost:p.price)||(upgrade&&(!owned(p.id)||lv>=10));
   return `<article class="shop-card" style="--part-color:${hex(p.color)}"><i class="swatch big"></i><div class="grow"><b>${p.name}</b><small>${upgrade?`LV ${lv} · ${fmt(p.hp*(1+.22*(lv-1)))} HP`:`Owned ${owned(p.id)} · ${p.hp} HP`}</small><small class="desc">${p.desc}</small></div>
   <button class="btn ${dis?'dark':'yellow'} small" data-${upgrade?'upgrade':'buy'}="${p.id}" ${dis?'disabled':''}>${!ok?`${ICON.trophy}${fmt(TROPHY_NEED[p.unlock]??0)}`:upgrade?lv>=10?'MAX':!owned(p.id)?'Buy first':`${ICON.coin}${fmt(cost)}`:`${ICON.coin}${fmt(p.price)}`}</button></article>`}).join('')}</div>
@@ -513,6 +517,7 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
  if(d.category){category=d.category as typeof category;render();return}
  if(d.side){sideTab=d.side as typeof sideTab;render();return}
  if(d.shop){shopTab=d.shop as typeof shopTab;render();return}
+ if(d.shopcat){shopCat=d.shopcat as typeof shopCat;render();document.querySelector('.shop-grid')?.scrollTo(0,0);return} // lead v0.1.14
  if(d.commander){save.commander=d.commander as CommanderId;persist();render();toast(commander().name+' is your commander');return}
  if(d.prog)return progAction(d.prog,d.arg);   // ── ai: chests / missions / daily / road ──
  if(d.size)return pickSize(d.size as SizeClassId); // lead v0.1.12
