@@ -3,6 +3,8 @@ import { type Cell, CELL } from './catalog';
 import { createPart } from './parts';
 import { type Match } from './simulation';
 import { seed } from './terrain';
+import { getQuality, onQualityChange, type QualityPreset } from './perf';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 function texTree() {
   let canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -60,13 +62,24 @@ export class View {
   camSize = 5.4;
   clock = 0;
   frame = 0;
-  quality: 'auto' | 'low' | 'high' = 'auto';
-  detail = 1;
-  fps = 60;
   lastTick = performance.now();
-  fpsTime = 0;
-  fpsFrames = 0;
-  onFPS: (n: number) => void = () => {};
+  // ── ui: graphics quality (src/perf.ts) ──
+  /** The active quality preset (pixel ratio, shadows, particles, grass). Changed by perf.ts. */
+  q: QualityPreset = getQuality();
+  /** Old name kept for other modules: 0..1 grass/scenery density. */
+  get detail() {
+    return this.q.grass;
+  }
+  /** Workshop/home: the scene only changes when the blueprint does, so the shadow map is redrawn on demand. */
+  private shadowDirty = true;
+  private blueprintKey = '';
+  private mergedGeos: T.BufferGeometry[] = [];
+  // pre-made so setMode() doesn't allocate (it runs on every UI re-render)
+  private bgWork = new T.Color(0x0c1424);
+  private bgArena = new T.Color(0xabc9ce);
+  private fogWork = new T.Fog(0x0c1424, 13, 29);
+  private fogArena = new T.Fog(0xb9d1cd, 18, 48);
+  // ── end ui ──
   private width = 0;
   private height = 0;
   private sun: T.DirectionalLight;
@@ -74,11 +87,12 @@ export class View {
   constructor(public canvas: HTMLCanvasElement) {
     this.renderer = new T.WebGLRenderer({
       canvas,
-      antialias: true,
+      // antialias can only be chosen when the canvas is created, so a new preset's value applies next launch
+      antialias: this.q.antialias,
       alpha: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.q.pixelRatio));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = T.PCFSoftShadowMap;
     this.renderer.outputColorSpace = T.SRGBColorSpace;
@@ -106,12 +120,32 @@ export class View {
       }),
     );
     this.sparks.visible = false;
+    this.sparks.frustumCulled = false; // tiny and always near the fight: skip the per-frame bounds math
     this.scene.add(this.sparks);
     this.buildWork();
     this.buildEnv();
     this.workshop.add(this.stand, this.vehicle);
     this.setMode('workshop');
+    onQualityChange((q) => this.setQuality(q));
   }
+  // ── ui: apply a quality preset ──
+  /** Pixel ratio is applied on the next frame (render() compares it); shadows and sparks change now. */
+  setQuality(q: QualityPreset) {
+    const softChanged = q.softShadows !== this.q.softShadows;
+    this.q = q;
+    this.sun.castShadow = q.shadows;
+    if (this.sun.shadow.mapSize.x !== q.shadowMapSize) {
+      this.sun.shadow.mapSize.set(q.shadowMapSize, q.shadowMapSize);
+      this.sun.shadow.map?.dispose(); // three.js makes a new map at the new size
+      this.sun.shadow.map = null;
+    }
+    this.renderer.shadowMap.type = q.softShadows ? T.PCFSoftShadowMap : T.PCFShadowMap;
+    if (softChanged) this.scene.traverse((o) => { if (o instanceof T.Mesh) for (const m of [o.material].flat()) m.needsUpdate = true; });
+    // fewer spark points on lower presets (the buffer holds 12; draw only the first n)
+    this.sparks.geometry.setDrawRange(0, Math.max(3, Math.round(12 * q.particles)));
+    this.shadowDirty = true;
+  }
+  // ── end ui ──
   buildWork() {
     const ground = new T.Mesh(
       new T.PlaneGeometry(36, 36),
@@ -128,8 +162,12 @@ export class View {
     plate.position.y = -0.62;
     plate.receiveShadow = true;
     this.stand.add(plate);
-    const grid = new T.GridHelper(18, 36, 0x3a5078, 0x22324f);
-    grid.position.y = -0.615;
+    // ── ui: the floor grid now matches the build grid. Before, its squares were 0.5 wide while a block is
+    // CELL (0.56) wide, and its lines ran through block centres, so parts drifted off the lines.
+    // Now one square = one block and the lines sit on block edges (offset by half a cell).
+    const grid = new T.GridHelper(CELL * 32, 32, 0x3a5078, 0x22324f);
+    grid.position.set(CELL / 2, -0.615, CELL / 2);
+    // ── end ui ──
     this.stand.add(grid);
     const ring = new T.Mesh(
       new T.TorusGeometry(2.06, 0.012, 6, 96),
@@ -206,16 +244,30 @@ export class View {
     this.mode = mode;
     this.workshop.visible = mode === 'workshop';
     this.environment.visible = mode === 'arena';
-    this.scene.background = new T.Color(mode === 'workshop' ? 0x0c1424 : 0xabc9ce);
-    this.scene.fog = mode === 'arena' ? new T.Fog(0xb9d1cd, 18, 48) : new T.Fog(0x0c1424, 13, 29);
+    this.scene.background = mode === 'workshop' ? this.bgWork : this.bgArena;
+    this.scene.fog = mode === 'arena' ? this.fogArena : this.fogWork;
+    this.shadowDirty = true;
   }
   setBlueprint(cells: Cell[]) {
+    // ── ui: skip the rebuild when nothing changed (main.ts calls this on every UI redraw) ──
+    const key = JSON.stringify(cells);
+    if (key === this.blueprintKey && this.vehicle.children.length) return;
+    this.blueprintKey = key;
+    this.shadowDirty = true;
     this.vehicle.clear();
+    for (const g of this.mergedGeos) g.dispose();
+    this.mergedGeos = [];
+    const parts = new T.Group();
     for (const c of cells) {
       const p = createPart(c.id);
       p.position.set(c.x * CELL, c.y * CELL, c.z * CELL);
-      this.vehicle.add(p);
+      parts.add(p);
     }
+    // The display machine never moves, so its ~7 meshes per part are merged into ONE mesh per material
+    // (a 10-part machine goes from ~70 draw calls to ~12, and the shadow pass gets the same saving).
+    // A part can opt out (e.g. a spinning model) with userData.noMerge = true on any of its objects.
+    this.mergeStatic(parts);
+    // ── end ui ──
     if (cells.length) {
       const box = new T.Box3().setFromObject(this.vehicle);
       box.getCenter(this.workFocus);
@@ -224,6 +276,52 @@ export class View {
       this.stand.position.y = Math.min(0, box.min.y + 0.39);
     }
   }
+  // ── ui: static mesh merging for the Workshop / home display machine ──
+  private mergeStatic(root: T.Group) {
+    root.updateMatrixWorld(true);
+    const byMat = new Map<T.Material, T.BufferGeometry[]>();
+    const keep: T.Object3D[] = [];
+    for (const part of [...root.children]) {
+      let optOut = false;
+      part.traverse((o) => { if (o.userData.noMerge) optOut = true; });
+      if (optOut) { keep.push(part); continue; }
+      part.traverse((o) => {
+        if (!(o instanceof T.Mesh) || Array.isArray(o.material) || !o.visible) return;
+        const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+        // keep only what every part has, so all of them can be merged together
+        for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
+        if (!g.attributes.uv) { g.dispose(); keep.push(o); return; } // odd geometry: leave it as its own mesh
+        g.applyMatrix4(o.matrixWorld);
+        const list = byMat.get(o.material) || [];
+        list.push(g);
+        byMat.set(o.material, list);
+      });
+    }
+    for (const [mat, list] of byMat) {
+      const merged = list.length === 1 ? list[0] : mergeGeometries(list, false);
+      if (list.length > 1) for (const g of list) g.dispose();
+      if (!merged) continue;
+      const mesh = new T.Mesh(merged, mat);
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.mergedGeos.push(merged);
+      this.vehicle.add(mesh);
+    }
+    for (const o of keep) {
+      // re-parent with its world transform (opted-out parts / meshes that couldn't merge)
+      o.matrixWorld.decompose(o.position, o.quaternion, o.scale);
+      this.vehicle.add(o);
+    }
+  }
+  // ── end ui ──
+  // ── ui: keep the display machine clear of the buttons drawn over the canvas ──
+  /** Screen space (px, from each canvas edge) covered by buttons/panels. The Workshop/home camera frames
+   *  the machine inside what's left, so long builds never hide under a panel. Eases to new values. */
+  insets = { left: 0, top: 0, right: 0, bottom: 0 };
+  private insetGoal = { left: 0, top: 0, right: 0, bottom: 0 };
+  setInsets(left: number, top: number, right: number, bottom: number) {
+    Object.assign(this.insetGoal, { left, top, right, bottom });
+  }
+  // ── end ui ──
   setMatch(match: Match | null) {
     if (this.match) {
       this.scene.remove(this.match.scene);
@@ -241,32 +339,33 @@ export class View {
     const dt = Math.min(0.06, (now - this.lastTick) / 1000);
     this.lastTick = now;
     this.clock += dt;
-    this.fpsFrames++;
-    this.fpsTime += dt;
-    if (this.fpsTime >= 2.5) {
-      this.fps = Math.round(this.fpsFrames / this.fpsTime);
-      this.fpsFrames = 0;
-      this.fpsTime = 0;
-      this.onFPS(this.fps);
-      if (this.quality === 'auto') {
-        if (this.fps < 28) this.detail = Math.max(0.4, this.detail - 0.15);
-        else if (this.fps > 48) this.detail = Math.min(1, this.detail + 0.1);
-      }
-    }
+    // (FPS is measured in perf.ts now: a 5-second average, see perfFrame() in main.ts)
     const w = Math.max(1, this.canvas.clientWidth),
       h = Math.max(1, this.canvas.clientHeight),
       aspect = w / h;
-    const detail = this.quality === 'low' ? 0.4 : this.quality === 'high' ? 1 : this.detail;
-    const ratio = Math.min(devicePixelRatio, detail < 0.6 ? 1 : 1.6);
+    const detail = this.q.grass;
+    const ratio = Math.min(devicePixelRatio, this.q.pixelRatio);
     if (w !== this.width || h !== this.height || Math.abs(this.renderer.getPixelRatio() - ratio) > 0.1) {
       this.width = w;
       this.height = h;
       this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(w, h, false);
+      this.shadowDirty = true;
     }
     let half: number;
+    let shiftX = 0,
+      shiftY = 0; // ui: frustum shift (world units) that moves the machine to the middle of the free area
     if (this.mode === 'workshop') {
-      half = Math.max(this.workRadius * 0.75, this.workRadius / aspect) / this.zoom;
+      // ── ui: frame the machine inside the canvas minus the overlay insets ──
+      const k = Math.min(1, dt * 8), I = this.insets, G = this.insetGoal;
+      I.left += (G.left - I.left) * k; I.top += (G.top - I.top) * k; I.right += (G.right - I.right) * k; I.bottom += (G.bottom - I.bottom) * k;
+      const innerW = Math.max(w * 0.35, w - I.left - I.right),
+        innerH = Math.max(h * 0.35, h - I.top - I.bottom);
+      half = Math.max((this.workRadius * 0.75 * h) / innerH, (this.workRadius * h) / innerW) / this.zoom;
+      const u = (2 * half) / h; // world units per pixel
+      shiftX = -(I.left + innerW / 2 - w / 2) * u;
+      shiftY = (I.top + innerH / 2 - h / 2) * u;
+      // ── end ui ──
       const r = 8;
       this.camera.position.set(
         this.workFocus.x + Math.cos(this.yaw) * Math.cos(this.pitch) * r,
@@ -305,14 +404,24 @@ export class View {
         a.setXYZ(i, (seed(k + 3) - 0.5) * 0.9, seed(k + 7) * 0.48, (seed(k + 11) - 0.5) * 0.7);
       }
       a.needsUpdate = true;
-      this.sparks.geometry.computeBoundingSphere();
+      // (no computeBoundingSphere every frame: the sparks are never frustum-culled, see constructor)
     }
-    this.camera.left = -half * aspect;
-    this.camera.right = half * aspect;
-    this.camera.top = half;
-    this.camera.bottom = -half;
+    this.camera.left = -half * aspect + shiftX;
+    this.camera.right = half * aspect + shiftX;
+    this.camera.top = half + shiftY;
+    this.camera.bottom = -half + shiftY;
     this.camera.updateProjectionMatrix();
-    this.renderer.shadowMap.enabled = detail > 0.6;
+    // ── ui: cheaper shadows ──
+    // Arena: things move, so the shadow map is redrawn every frame on High, every 2nd frame on Medium.
+    // Workshop/home: the machine and light stand still (only the camera orbits, which doesn't change a
+    // sun shadow), so it is redrawn only after a change (new blueprint, resize, mode, ghost) + every 10th frame.
+    const sm = this.renderer.shadowMap;
+    sm.enabled = this.q.shadows;
+    sm.autoUpdate = false;
+    if (this.mode === 'arena') sm.needsUpdate = this.frame % this.q.shadowEvery === 0;
+    else sm.needsUpdate = this.shadowDirty || this.frame % 10 === 0;
+    this.shadowDirty = false;
+    // ── end ui ──
     this.renderer.render(this.scene, this.camera);
     this.frame++;
   }
