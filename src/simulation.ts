@@ -32,9 +32,6 @@ import {
   CRASH_HP_SHARE,
   TOOL_BOND_SHARE,
   TOOL_CRASH_BOND_FACTOR,
-  CLASH_FACTOR,
-  PIERCE,
-  PIERCE_REACH,
   RAMMER_SHARE,
   RAM_CRASH_BONUS,
   RAM_KNOCKBACK,
@@ -46,6 +43,8 @@ import {
   SLAM_DAMAGE,
   SLAM_MIN_SPEED,
   SLAM_BOND_FACTOR,
+  WEAR_BACK,
+  WEAPON_GUARD,
 } from "./combat";
 // ── weapons: weapon behaviours + effect events (v0.1.11) ──
 import { WEAPONS, type WeaponFx } from "./weapons/defs";
@@ -53,6 +52,7 @@ import { pushFx, type FxEvent } from "./fx/events";
 import { hitLuck, luck } from "./weapons/luck";
 // ── end weapons ──
 import { think } from "./ai";
+import { toughness, wearSplit } from "./materials";
 export const MATCH_SECONDS = 120,
   STEP = 1 / 60;
 export interface Input {
@@ -1003,8 +1003,9 @@ export class Match {
           hit: onTarget,
         });
         if (onTarget && ready) {
+          // heat beam: no rubbing, so no wear rule; weak materials still suffer more (v0.1.18)
           const clash = isTool(owner!.part.cell.id),
-            amount = stat.atk * (clash ? CLASH_FACTOR : 1) * hitLuck();
+            amount = stat.atk * toughness(owner!.part.cell.id) * hitLuck();
           this.fxStyle = w.fx;
           this.damage(target, owner!.part, amount, amount * TOOL_BOND_SHARE, clash, w.armorPierce ?? 0);
           this.fxStyle = undefined;
@@ -1014,77 +1015,40 @@ export class Match {
         continue;
       }
 
-      // ── ray weapons: melee, spin, smash, flipper ──
-      /** part → how many of this weapon's rays touch it (the fork lands one hit per prong) */
-      const hitParts = new Map<Live, number>(),
-        pierced = new Set<Live>();
+      // ── contact weapons: melee, spin, smash, flipper (v0.1.18: real contact, no damage rays) ──
+      /** rival part → how many pieces of this weapon touch it (the fork lands one hit per prong) */
+      const hitParts = this.toolContacts(tool, target);
+      // digging still looks along the tool's first ray: a drill or saw pointed at the ground digs
       let ground: T.Vector3 | null = null;
-      for (const r of spec.rays) {
-        // ray start: the tool's spot on the machine + the ray's offset (mirrored for the rival), turned with the machine
-        const origin = worldPoint(tool, r.from);
-        const hit = this.world.castRay(
-          new R.Ray(origin, forward),
-          // lead (v0.1.12): + a touch of reach, so tips that meet a rival's shape (now exact, piece by piece) still land
-          (r.length + RAY_SLACK) * CELL,
-          true,
-          undefined,
-          undefined,
-          undefined,
-          attacker.body,
-          notMine,
-        );
-        if (!hit) continue;
-        const owner = this.owner.get(hit.collider.handle);
-        if (owner && owner.rover === target && owner.part.active) {
-          hitParts.set(owner.part, (hitParts.get(owner.part) || 0) + 1);
-          // Hit their weapon? Look past it: the part right behind takes the piercing share.
-          if (isTool(owner.part.cell.id) && PIERCE[tool.cell.id]) {
-            const skip = hit.collider.handle,
-              past = this.world.castRay(
-                new R.Ray(origin, forward),
-                hit.timeOfImpact + PIERCE_REACH,
-                true,
-                undefined,
-                undefined,
-                undefined,
-                attacker.body,
-                // lead v0.1.12: skip EVERY piece of the weapon we hit (its other picks, its base), not just the one
-                (c: R.Collider) => notMine(c) && c.handle !== skip && this.owner.get(c.handle)?.part !== owner.part,
-              ),
-              behind = past && this.owner.get(past.collider.handle);
-            if (
-              behind &&
-              behind.rover === target &&
-              behind.part.active &&
-              behind.part !== owner.part
-            )
-              pierced.add(behind.part);
-          }
-        } else if (!owner && this.terrain.bodies.includes(hit.collider))
+      if (w.digs) {
+        const r = spec.rays[0],
+          origin = worldPoint(tool, r.from),
+          hit = this.world.castRay(new R.Ray(origin, forward), (r.length + RAY_SLACK) * CELL, true,
+            undefined, undefined, undefined, attacker.body, notMine);
+        if (hit && !this.owner.get(hit.collider.handle) && this.terrain.bodies.includes(hit.collider))
           ground = origin.clone().addScaledVector(forward, hit.timeOfImpact);
       }
-      // Land a hit only when the tool is ready (its timer is 0). The ATK is shared between the parts
-      // the rays touched, so a tool never does more than its ATK per hit in total —
-      // except a perRay weapon (fork), where every prong that touches lands its own ATK.
+      // Land a hit only when the tool is ready (its timer is 0). The ATK is shared between the parts it
+      // touches, so a tool never does more than its ATK per hit — except a perRay weapon (fork),
+      // where every prong that touches lands its own share.
       if (hitParts.size && ready) {
         this.fxStyle = w.fx;
-        const bondShare = w.bondShare ?? TOOL_BOND_SHARE;
-        for (const [part, rays] of hitParts) {
-          // weapon clash: hitting their weapon only does 25%; the body behind it takes full damage
-          const clash = isTool(part.cell.id),
-            share = w.perRay ? rays : 1 / hitParts.size,
-            amount =
-              stat.atk * share * (clash ? (w.clash ?? CLASH_FACTOR) : 1) * lightBonus(part.cell.id, w.lightBonus) * hitLuck();
-          if (clash) attacker.clashAge = 0; // tells the AI it's stuck blade-to-blade
-          this.damage(target, part, amount, amount * bondShare, clash, w.armorPierce ?? 0);
+        const bondShare = w.bondShare ?? TOOL_BOND_SHARE,
+          hitsTool = w.kind === "spin" || w.kind === "melee";
+        for (const [part, pieces] of hitParts) {
+          const share = w.perRay ? Math.min(pieces, spec.rays.length) : 1 / hitParts.size,
+            raw = stat.atk * share * lightBonus(part.cell.id, w.lightBonus) * hitLuck(),
+            // grinding / stabbing tools: the softer material wears. Smash and flip are impacts: no wear.
+            split = hitsTool ? wearSplit(tool.cell.id, part.cell.id) : { target: 1, tool: 0 },
+            guard = isTool(part.cell.id) ? WEAPON_GUARD : 1,
+            onTarget = raw * split.target * toughness(part.cell.id) * guard,
+            onTool = raw * split.tool * WEAR_BACK * toughness(tool.cell.id) * WEAPON_GUARD;
+          const armed = isTool(part.cell.id);
+          if (armed) attacker.clashAge = 0; // tells the AI it's stuck blade-to-blade
+          if (onTarget > 0.05) this.damage(target, part, onTarget, onTarget * bondShare, armed, w.armorPierce ?? 0);
+          // the toothpick frays: a blocked grind wears the attacker's own tool
+          if (onTool > 0.05 && tool.active) this.damage(attacker, tool, onTool, 0, true);
         }
-        // piercing: part of the hit carries through the enemy weapon into what's behind it
-        const share = PIERCE[tool.cell.id] || 0;
-        for (const part of pierced)
-          if (!hitParts.has(part)) {
-            const amount = (stat.atk / Math.max(1, w.perRay ? 1 : hitParts.size)) * share * hitLuck();
-            this.damage(target, part, amount, amount * bondShare, false, w.armorPierce ?? 0);
-          }
         this.fxStyle = undefined;
         attacker.energy = Math.max(0, attacker.energy - stat.energyPerHit);
         this.toolTimers.set(tool, stat.interval);
@@ -1202,8 +1166,9 @@ export class Match {
             hx = b.x + (dx / len) * hit.timeOfImpact,
             hy = b.y + (dy / len) * hit.timeOfImpact;
           if (owner && owner.rover === b.target && owner.part.active) {
+            // a band is an impact: weak materials take more (v0.1.18 materials; no clash rule)
             const clash = isTool(owner.part.cell.id),
-              amount = b.atk * (clash ? CLASH_FACTOR : 1) * hitLuck();
+              amount = b.atk * toughness(owner.part.cell.id) * hitLuck();
             this.fxStyle = b.style;
             this.damage(b.target, owner.part, amount, amount * TOOL_BOND_SHARE, clash);
             this.fxStyle = undefined;
@@ -1278,12 +1243,34 @@ export class Match {
       this.fxStyle = "crash";
       // weapons (v0.1.11): a little luck on each side too, so identical machines don't snap on the same step
       // (parts: soak() softens the hit on shock-absorbing parts)
-      const la = hitLuck() * soak(a.part),
-        lb = hitLuck() * soak(b.part);
+      // v0.1.18: a crash hurts weak materials (sugar, cardboard) more than steel
+      const la = hitLuck() * soak(a.part) * toughness(a.part.cell.id),
+        lb = hitLuck() * soak(b.part) * toughness(b.part.cell.id);
       this.damage(a.rover, a.part, onA * CRASH_HP_SHARE * la, onA * shake(a.part) * la);
       this.damage(b.rover, b.part, onB * CRASH_HP_SHARE * lb, onB * shake(b.part) * lb);
       this.fxStyle = undefined;
     }
+  }
+  /**
+   * v0.1.18: which rival parts this weapon is REALLY touching (physics contacts), and with how many of
+   * its pieces (each toothpick / prong is its own shape). Replaces the old damage rays.
+   */
+  toolContacts(tool: Live, target: Rover) {
+    const hits = new Map<Live, number>();
+    for (const mine of [tool.collider, ...(tool.pieces ?? [])]) {
+      const touched = new Set<Live>();
+      this.world.contactPairsWith(mine, (other) => {
+        const o = this.owner.get(other.handle);
+        if (!o || o.rover !== target || !o.part.active || touched.has(o.part)) return;
+        let real = false;
+        this.world.contactPair(mine, other, (man) => {
+          if (man.numContacts() > 0) real = true;
+        });
+        if (real) touched.add(o.part);
+      });
+      for (const part of touched) hits.set(part, (hits.get(part) || 0) + 1);
+    }
+    return hits;
   }
   /** Parts of the two machines that are really touching right now (from the physics engine's contacts). */
   touching(a: Rover, b: Rover) {
