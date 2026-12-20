@@ -1,10 +1,17 @@
 import * as T from 'three';
 import { type Cell, CELL } from './catalog';
 import { createPart } from './parts';
+import { tickPartAnimations } from './partkit'; // ── parts ──
 import { type Match } from './simulation';
 import { seed } from './terrain';
 import { getQuality, onQualityChange, type QualityPreset } from './perf';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+// ── sky: procedural sky, weather, lights & fog for the arena ──
+import { Atmosphere } from './atmosphere';
+// ── end sky ──
+// ── weapons: combat effects (sparks, chips, dust, smoke, bands, beams, shake) ──
+import { CombatFX } from './fx/combatFx';
+// ── end weapons ──
 function texTree() {
   let canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -28,21 +35,7 @@ function texTree() {
   t.colorSpace = T.SRGBColorSpace;
   return t;
 }
-function makeSky() {
-  const c = document.createElement('canvas');
-  c.width = 8;
-  c.height = 512;
-  const ctx = c.getContext('2d')!,
-    g = ctx.createLinearGradient(0, 0, 0, 512);
-  g.addColorStop(0, '#669db8');
-  g.addColorStop(0.48, '#badad7');
-  g.addColorStop(1, '#f0e4c4');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 8, 512);
-  const t = new T.CanvasTexture(c);
-  t.colorSpace = T.SRGBColorSpace;
-  return t;
-}
+// ── sky: the old painted gradient sky (makeSky) was replaced by src/atmosphere/sky.ts ──
 export class View {
   renderer: T.WebGLRenderer;
   scene = new T.Scene();
@@ -80,10 +73,18 @@ export class View {
   private fogWork = new T.Fog(0x0c1424, 13, 29);
   private fogArena = new T.Fog(0xb9d1cd, 18, 48);
   // ── end ui ──
+  private bufSize = new T.Vector2(); // weapons: reused for the effect particle scale
   private width = 0;
   private height = 0;
   private sun: T.DirectionalLight;
-  private sparks: T.Points;
+  // ── sky: the sky light is kept so the weather can recolour it; the Atmosphere owns sky/weather/fog ──
+  private hemi: T.HemisphereLight;
+  atmosphere: Atmosphere;
+  private sunOffset = new T.Vector3();
+  // ── end sky ──
+  // ── weapons: combat effects (replaces the old 12-point spark cloud) ──
+  fx = new CombatFX();
+  // ── end weapons ──
   constructor(public canvas: HTMLCanvasElement) {
     this.renderer = new T.WebGLRenderer({
       canvas,
@@ -98,7 +99,10 @@ export class View {
     this.renderer.outputColorSpace = T.SRGBColorSpace;
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.scene.add(new T.HemisphereLight(0xdcecf3, 0x746c4e, 2.1));
+    // ── sky: (kept in a field so the Atmosphere can tint it per weather) ──
+    this.hemi = new T.HemisphereLight(0xdcecf3, 0x746c4e, 2.1);
+    this.scene.add(this.hemi);
+    // ── end sky ──
     this.sun = new T.DirectionalLight(0xffe8c3, 2.7);
     this.sun.position.set(-8, 12, 8);
     this.sun.castShadow = true;
@@ -106,22 +110,14 @@ export class View {
     Object.assign(this.sun.shadow.camera, { left: -13, right: 13, top: 10, bottom: -10, near: 0.5, far: 45 });
     this.sun.shadow.bias = -0.0003;
     this.scene.add(this.sun, this.sun.target);
+    // ── sky: procedural sky + weather (arena only; Workshop/Home keep their own lighting) ──
+    this.atmosphere = new Atmosphere(this.scene, this.renderer, this.sun, this.hemi);
+    (globalThis as { __sky?: Atmosphere }).__sky = this.atmosphere; // debug: __sky.setWeather('rain')
+    // ── end sky ──
     this.scene.add(this.workshop, this.environment);
-    const sg = new T.BufferGeometry();
-    sg.setAttribute('position', new T.Float32BufferAttribute(new Float32Array(36), 3));
-    this.sparks = new T.Points(
-      sg,
-      new T.PointsMaterial({
-        color: 0xffd07a,
-        size: 0.065,
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false,
-      }),
-    );
-    this.sparks.visible = false;
-    this.sparks.frustumCulled = false; // tiny and always near the fight: skip the per-frame bounds math
-    this.scene.add(this.sparks);
+    // ── weapons ──
+    this.scene.add(this.fx.group);
+    // ── end weapons ──
     this.buildWork();
     this.buildEnv();
     this.workshop.add(this.stand, this.vehicle);
@@ -141,8 +137,9 @@ export class View {
     }
     this.renderer.shadowMap.type = q.softShadows ? T.PCFSoftShadowMap : T.PCFShadowMap;
     if (softChanged) this.scene.traverse((o) => { if (o instanceof T.Mesh) for (const m of [o.material].flat()) m.needsUpdate = true; });
-    // fewer spark points on lower presets (the buffer holds 12; draw only the first n)
-    this.sparks.geometry.setDrawRange(0, Math.max(3, Math.round(12 * q.particles)));
+    // other systems' detail follows the preset (lead: wire more here, or have them use perf.onQualityChange)
+    this.fx.setQuality(q.particles); // weapons: particles per effect + pool cap (0.3..1)
+    this.atmosphere.setQuality(q.level === 'medium' ? 'med' : q.level); // sky: cloud octaves, rain/motes
     this.shadowDirty = true;
   }
   // ── end ui ──
@@ -178,12 +175,7 @@ export class View {
     this.stand.add(ring);
   }
   buildEnv() {
-    const back = new T.Mesh(
-      new T.PlaneGeometry(140, 80),
-      new T.MeshBasicMaterial({ map: makeSky(), depthWrite: false }),
-    );
-    back.position.set(0, 17, -36);
-    this.environment.add(back);
+    // ── sky: the flat painted backdrop plane was removed; src/atmosphere draws the sky now ──
     for (let layer = 0; layer < 3; layer++) {
       const g = new T.BufferGeometry(),
         vs: number[] = [];
@@ -247,6 +239,9 @@ export class View {
     this.scene.background = mode === 'workshop' ? this.bgWork : this.bgArena;
     this.scene.fog = mode === 'arena' ? this.fogArena : this.fogWork;
     this.shadowDirty = true;
+    // ── sky: in the arena the Atmosphere takes over the fog and lights (and gives them back in the Workshop) ──
+    this.atmosphere.setActive(mode === 'arena');
+    // ── end sky ──
   }
   setBlueprint(cells: Cell[]) {
     // ── ui: skip the rebuild when nothing changed (main.ts calls this on every UI redraw) ──
@@ -283,7 +278,8 @@ export class View {
     const keep: T.Object3D[] = [];
     for (const part of [...root.children]) {
       let optOut = false;
-      part.traverse((o) => { if (o.userData.noMerge) optOut = true; });
+      // parts with moving pieces (spinning gears / rotors from partkit) stay whole so they keep animating
+      part.traverse((o) => { if (o.userData.noMerge || o.userData.spin) optOut = true; });
       if (optOut) { keep.push(part); continue; }
       part.traverse((o) => {
         if (!(o instanceof T.Mesh) || Array.isArray(o.material) || !o.visible) return;
@@ -328,10 +324,12 @@ export class View {
       this.match.dispose();
     }
     this.match = match;
+    this.fx.reset(); // weapons: no leftover sparks from the last fight
     if (match) {
       this.scene.add(match.scene);
       this.camX = (match.player.x + match.enemy.x) / 2;
       this.camSize = 2.6;
+      this.atmosphere.startBattle(); // ── sky: each battle gets its own weather ──
       this.setMode('arena');
     } else this.setMode('workshop');
   }
@@ -391,30 +389,38 @@ export class View {
       let y = Math.max(0.8, (p.y + e.y) * 0.5);
       this.camera.position.set(this.camX, y + 3.0, 12);
       this.camera.lookAt(this.camX, y - 0.5, 0);
-      this.sun.position.set(this.camX - 6, 12, 8);
+      // ── sky: the sun comes from where the weather puts it (lower and warmer at golden hour) ──
+      this.atmosphere.sunOffset(this.sunOffset);
+      this.sun.position.set(this.camX + this.sunOffset.x, this.sunOffset.y, this.sunOffset.z);
+      // ── end sky ──
       this.sun.target.position.set(this.camX, 0, 0);
       if (this.frame % 5 === 0) this.match.terrain.updateGeometry(this.clock, detail);
     } else half = 3;
-    this.sparks.visible = this.mode === 'arena' && !!this.match && this.match.lastHit > 0;
-    if (this.sparks.visible && this.match) {
-      this.sparks.position.copy(this.match.hitPoint);
-      let a = this.sparks.geometry.attributes.position as T.BufferAttribute;
-      for (let i = 0; i < 12; i++) {
-        const k = i + Math.floor(now / 55) * 12;
-        a.setXYZ(i, (seed(k + 3) - 0.5) * 0.9, seed(k + 7) * 0.48, (seed(k + 11) - 0.5) * 0.7);
-      }
-      a.needsUpdate = true;
-      // (no computeBoundingSphere every frame: the sparks are never frustum-culled, see constructor)
+    // ── weapons: combat effects + light screen shake (arena only) ──
+    this.fx.group.visible = this.mode === 'arena';
+    if (this.mode === 'arena') {
+      // (fx quality is set from the preset in setQuality(), ui)
+      this.fx.update(dt, this.match, this.renderer.getDrawingBufferSize(this.bufSize).y / (2 * half));
+      this.camera.position.x += this.fx.offset.x;
+      this.camera.position.y += this.fx.offset.y;
     }
+    // ── end weapons ──
     this.camera.left = -half * aspect + shiftX;
     this.camera.right = half * aspect + shiftX;
     this.camera.top = half + shiftY;
     this.camera.bottom = -half + shiftY;
     this.camera.updateProjectionMatrix();
+    // ── sky: weather, sky and effects follow the camera (quality comes from setQuality(), ui) ──
+    if (this.mode === 'arena' && this.match) {
+      this.camera.updateMatrixWorld();
+      this.atmosphere.update(dt, this.camera, this.camX, 0);
+    }
+    // ── end sky ──
     // ── ui: cheaper shadows ──
     // Arena: things move, so the shadow map is redrawn every frame on High, every 2nd frame on Medium.
     // Workshop/home: the machine and light stand still (only the camera orbits, which doesn't change a
-    // sun shadow), so it is redrawn only after a change (new blueprint, resize, mode, ghost) + every 10th frame.
+    // sun shadow), so it is redrawn only after a change (new blueprint, resize, mode, ghost) + every 10th frame
+    // (that also catches the little spinning gears now and then).
     const sm = this.renderer.shadowMap;
     sm.enabled = this.q.shadows;
     sm.autoUpdate = false;
@@ -422,6 +428,7 @@ export class View {
     else sm.needsUpdate = this.shadowDirty || this.frame % 10 === 0;
     this.shadowDirty = false;
     // ── end ui ──
+    tickPartAnimations(now); // ── parts: motor gears, wind-up keys, battery LEDs ──
     this.renderer.render(this.scene, this.camera);
     this.frame++;
   }

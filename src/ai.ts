@@ -25,6 +25,9 @@ import { CELL } from "./catalog";
 import { TOOLS } from "./parts";
 import { ARENA_HALF } from "./terrain";
 import type { Input, Rover } from "./simulation";
+// ── weapons: weapon range hints (v0.1.11) ──
+import { maxReach, preferredRange } from "./weapons/defs";
+// ── end weapons ──
 
 /* ───────────── AI numbers (tune here) ───────────── */
 /** Tool rays only reach a little past the machine's nose: turn the tool on when the gap is below this (m). */
@@ -188,8 +191,13 @@ export function think(
   const energy = rover.maxEnergy > 0 ? rover.energy / rover.maxEnergy : 0;
   const canBoost = energy > BOOST_ENERGY;
   const tool = hasTool(rover);
+  // ── weapons: each weapon says how far it reaches and where it likes to fight (weapons/defs.ts) ──
+  const weaponIds = rover.active.map((p) => p.cell.id),
+    reachGap = Math.max(TOOL_ON_GAP, maxReach(weaponIds)),
+    keepAway = preferredRange(weaponIds);
+  // ── end weapons ──
   // Tool on only when its rays can actually reach — saves energy when far away.
-  const toolOn = tool && gap < TOOL_ON_GAP;
+  const toolOn = tool && gap < reachGap;
   // Room (m) between our back and our own wall (the wall behind us, away from the enemy).
   const wallRoom = ARENA_HALF - reach(rover, -dir);
 
@@ -208,6 +216,17 @@ export function think(
     return { drive: gap < 3 ? dir * 0.6 : 0, tool: toolOn, boost: false };
   }
 
+  // ── weapons: ranged weapons (rubber-band shooter, magnifier beam) hang back at their favourite gap ──
+  // Too far: roll closer. Too close: reverse (if our wall allows). In between: hold still and fire.
+  if (tool && keepAway > 0.5) {
+    const tooClose = gap < keepAway * 0.6 && wallRoom > WALL_MARGIN;
+    return {
+      drive: gap > keepAway * 1.15 ? dir : tooClose ? -dir : 0,
+      tool: toolOn,
+      boost: false,
+    };
+  }
+  // ── end weapons ──
   switch (b.state) {
     case "CHARGE": {
       // Hit them! Count it as a fight from the moment we touch.
