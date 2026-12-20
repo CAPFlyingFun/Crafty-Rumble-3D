@@ -27,7 +27,7 @@
  * The core sits at 0,0,0. Wheels go on the sides (z = ±1) at y = 0 and need one empty block between
  * them (the Workshop's "wheels can't touch" rule), so they sit at x = -1 and x = 1.
  */
-import { BY_ID, copyCells, type Cell, type PartId } from './catalog';
+import { BY_ID, copyCells, partStats, type Cell, type PartId } from './catalog';
 import { TROPHY_NEED, LOSS_HELP } from './progression';
 import { STYLES, type FightStyle, type StyleId } from './ai';
 
@@ -211,7 +211,30 @@ export interface RivalSetup {
   levels: Partial<Record<PartId, number>>;
   style: FightStyle;
   level: number;
+  /** The rival machine's power rating (see machinePower). */
+  power: number;
 }
+
+/* ───────────── Power rating ───────────── */
+/** How much one point of damage-per-second counts compared to one HP in the power rating. */
+export const POWER_PER_DPS = 15;
+/**
+ * POWER rating of a machine (shown with a fist icon for both sides): every part's HP (armor counts a bit
+ * more, by its defense share) plus 15 × the weapons' damage per second, all at the parts' upgrade levels.
+ * The starter machine is about 1,500.
+ */
+export function machinePower(cells: Cell[], levels: Partial<Record<PartId, number>> = {}) {
+  let p = 0;
+  for (const c of cells) {
+    const st = partStats(c.id, levels[c.id] || 1);
+    p += st.hp * (1 + st.defense) + st.dps * POWER_PER_DPS;
+  }
+  return Math.round(p);
+}
+/** Matchmaking band: rivals within ±15% of your power (Craft Clash-style 2× mismatches never happen). */
+export const POWER_BAND = 0.15;
+/** On a loss streak, aim this far under your power. */
+export const LOSS_POWER = 0.88;
 /**
  * Build the rival's machine for a match.
  * Copycat copies your machine (and levels) — but only if it's battle-ready; otherwise it borrows Sugar Rush's.
@@ -226,13 +249,60 @@ export function setupRival(
   const cap = player ? Math.floor(averageLevel(player.cells, player.levels)) + 1 : 99;
   const level = practice ? 1 : Math.min(rivalLevel(trophies), cap);
   if (rival.cells === 'mirror') {
-    if (player) return { rival, cells: copyCells(player.cells), levels: { ...player.levels }, style: STYLES[rival.style], level: 0 };
+    if (player) return { rival, cells: copyCells(player.cells), levels: { ...player.levels }, style: STYLES[rival.style], level: 0, power: machinePower(player.cells, player.levels) };
     return setupRival({ ...rival, cells: RIVALS[0].cells }, trophies);
   }
-  const cells = copyCells(rival.cells),
+  return atLevel(rival, level);
+}
+/** A roster rival with every part at one level. */
+function atLevel(rival: RivalDef, level: number): RivalSetup {
+  const cells = copyCells(rival.cells as Cell[]),
     levels: Partial<Record<PartId, number>> = {};
   if (level > 1) for (const cell of cells) levels[cell.id] = level;
-  return { rival, cells, levels, style: STYLES[rival.style], level };
+  return { rival, cells, levels, style: STYLES[rival.style], level, power: machinePower(cells, levels) };
+}
+
+/**
+ * Matchmaking (what the game really uses): a rival from your trophy band whose POWER is within ±15% of
+ * yours (aiming ~12% under after 2+ losses in a row). Each candidate may be fielded at a LOWER level than
+ * its trophy level to fit the band, never higher. If nobody fits, the closest one is used. Seeded.
+ */
+export function matchRival(
+  trophies: number,
+  seed: number,
+  recent: string[],
+  lossStreak: number,
+  player: { cells: Cell[]; levels: Partial<Record<PartId, number>> },
+): RivalSetup & { playerPower: number } {
+  const playerPower = machinePower(player.cells, player.levels),
+    target = playerPower * (lossStreak >= LOSS_HELP ? LOSS_POWER : 1);
+  let pool = eligibleRivals(trophies);
+  if (!pool.length) pool = [RIVALS[0]];
+  const fresh = pool.filter((r) => !recent.slice(-2).includes(r.id));
+  if (fresh.length) pool = fresh;
+  // best version (level) of each rival: closest to the target power
+  const options = pool.map((r) => {
+    const top = setupRival(r, trophies, player);
+    let best = top;
+    if (r.cells !== 'mirror')
+      for (let lv = top.level - 1; lv >= 1; lv--) {
+        const o = atLevel(r, lv);
+        if (Math.abs(o.power - target) < Math.abs(best.power - target)) best = o;
+      }
+    return best;
+  });
+  const off = (o: RivalSetup) => Math.abs(o.power / Math.max(1, target) - 1);
+  let fits = options.filter((o) => off(o) <= POWER_BAND);
+  // On a loss streak, nobody stronger than you.
+  if (lossStreak >= LOSS_HELP) fits = fits.filter((o) => o.power <= playerPower);
+  if (!fits.length) {
+    const closest = [...options].sort((a, b) => off(a) - off(b))[0];
+    return { ...closest, playerPower };
+  }
+  const weights = fits.map((o) => 1 + 2 * Math.exp(-(trophies - o.rival.minTrophies) / 200));
+  let roll = hash01(seed * 131 + trophies) * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < fits.length; i++) if ((roll -= weights[i]) < 0) return { ...fits[i], playerPower };
+  return { ...fits[fits.length - 1], playerPower };
 }
 
 /** Trophies a part needs (Trophy Road) — used by tests to check rivals only use parts you could have too. */

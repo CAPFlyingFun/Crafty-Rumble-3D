@@ -53,6 +53,11 @@ export const FIRST_WIN = { coins: 100, gems: 5 };
 export const streakBonus = (streak: number) => Math.min(50, Math.max(0, streak - 1) * 10);
 /** Bonus for claiming all three daily missions. */
 export const ALL_MISSIONS_GEMS = 5;
+/** Finishing all three daily missions also gives this chest (ready to open; coins if the slots are full). */
+export const ALL_MISSIONS_CHEST: 'silver' = 'silver';
+/** Win-streak bar: every this-many wins in a row gives a bonus chest (ready to open). */
+export const STREAK_CHEST_EVERY = 5;
+export const STREAK_CHEST: 'silver' = 'silver';
 
 /* ───────────── Chests ───────────── */
 export type ChestKind = 'wood' | 'silver' | 'gold';
@@ -318,6 +323,7 @@ export function claimMissionBonus(s: ProgressSave) {
   if (s.daily.bonusClaimed || !s.daily.missions.length || !s.daily.missions.every((m) => m.claimed)) return false;
   s.daily.bonusClaimed = true;
   s.gems += ALL_MISSIONS_GEMS;
+  if (!addChest(s, ALL_MISSIONS_CHEST, true)) s.credits += CHEST_INFO[ALL_MISSIONS_CHEST].coins[1];
   return true;
 }
 
@@ -518,6 +524,8 @@ export interface RewardSummary {
   overflowCoins: number;
   streak: number;
   streakCoins: number;
+  /** True when this win completed the win-streak bar (bonus chest). */
+  streakChest: boolean;
   firstWin: boolean;
   road: RoadStep[];
   /** Road chests that didn't fit, paid as coins instead. */
@@ -540,7 +548,7 @@ export function applyMatch(s: ProgressSave, m: MatchStats, now: Date): RewardSum
     day = dayKey(now);
   const sum: RewardSummary = {
     result: r, coins: base.credits, gems: GEMS[r], trophies: Math.max(-s.trophies, TROPHIES[r]), xp: base.xp,
-    chest: null, overflowCoins: 0, streak: 0, streakCoins: 0, firstWin: false, road: [], roadOverflowCoins: 0, missionsDone: [],
+    chest: null, overflowCoins: 0, streak: 0, streakCoins: 0, streakChest: false, firstWin: false, road: [], roadOverflowCoins: 0, missionsDone: [],
     lossStreak: s.lossStreak, practice: !!m.practice,
   };
   // every battle (any result, practice too) counts down the chests in your slots
@@ -575,6 +583,11 @@ export function applyMatch(s: ProgressSave, m: MatchStats, now: Date): RewardSum
   sum.streak = s.streak;
   if (r === 'VICTORY') {
     sum.streakCoins = streakBonus(s.streak);
+    // win-streak bar: 5 in a row → a bonus chest, ready to open (coins if every slot is full)
+    if (s.streak % STREAK_CHEST_EVERY === 0) {
+      sum.streakChest = true;
+      if (!addChest(s, STREAK_CHEST, true)) sum.overflowCoins += CHEST_INFO[STREAK_CHEST].coins[1];
+    }
     if (s.firstWinDay !== day) {
       s.firstWinDay = day;
       sum.firstWin = true;
@@ -584,7 +597,7 @@ export function applyMatch(s: ProgressSave, m: MatchStats, now: Date): RewardSum
     if (addChest(s, kind)) {
       sum.chest = kind;
       s.chestCycle++;
-    } else sum.overflowCoins = OVERFLOW_COINS;
+    } else sum.overflowCoins += OVERFLOW_COINS;
   }
   // wallet
   s.credits += sum.coins + sum.streakCoins + sum.overflowCoins + (sum.firstWin ? FIRST_WIN.coins : 0);

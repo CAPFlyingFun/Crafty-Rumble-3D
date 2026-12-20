@@ -98,3 +98,56 @@
   .results .prog-chest .chest-art{width:24px;height:24px}
   .results .prog-chest b{font-size:14px}
 }
+
+/* chest slot states (own classes, so they don't clash with the battle .timer) */
+.slot.waiting{color:#dbe6ff}
+.slot.waiting b{font-size:9px;font-weight:900;white-space:nowrap}
+.slot.ready{background:linear-gradient(180deg,rgba(150,240,128,.92),rgba(80,200,60,.88))!important;color:#123a0b}
+/* chest odds table */
+.odds{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);font-size:12px;font-weight:800;color:#dbe6ff}
+.odds svg{width:14px;height:14px;vertical-align:-2px;margin-right:2px}
+.odds b{color:#fff}
+.tip-row small{color:#ffe2c4!important}
+/* inline icons next to numbers (the global svg rule makes them blocks) */
+.mission-prize,.daily-box small{display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap}
+.mission-prize svg,.daily-box small svg{display:inline-block}
+.deal{flex-direction:row;align-items:center;justify-content:space-between}
+.deal b{min-height:0}
+.deal .btn{min-width:74px}
+.daily-box{min-height:0}
+/* keep icons inline with their numbers everywhere in the sheets and result chips */
+.prog-sheet svg,.bonus-chip svg{display:inline-block;flex:none}
+.odds span,.road-step .grow,.road-step .road-at,.bonus-chip{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+.road-step .chest-art{width:18px;height:18px}
+
+/* ── v0.1.11 Craft Clash-style touches ── */
+/* POWER rating (fist + number) */
+.power-tag{display:inline-flex;align-items:center;gap:2px;font-weight:900;color:#ffe2c4}
+.power-tag .fist{width:14px;height:14px;display:inline-block}
+.rival-line small{font-size:12px}
+/* results: rows slide in one by one */
+.pop-row{width:100%;display:flex;flex-direction:column;align-items:center;animation:rowIn .35s ease-out both;animation-delay:calc(var(--i) * .18s)}
+@keyframes rowIn{from{transform:translateY(10px) scale(.96);opacity:0}to{transform:none;opacity:1}}
+/* chest reveal: each card pops after the one before */
+.loot{animation:cardPop .4s cubic-bezier(.2,1.5,.4,1) both!important;animation-delay:calc(.25s + var(--i,0) * .22s)!important}
+@keyframes cardPop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+/* results progress bars: next Trophy Road reward + win streak */
+.prog-bars{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%}
+.pbar{padding:5px 10px;border-radius:12px;background:var(--glass,rgba(18,28,50,.55));border:1px solid rgba(255,255,255,.16);font-size:11px;font-weight:900}
+.pbar span{display:flex;align-items:center;gap:4px;flex-wrap:wrap;white-space:nowrap}
+.pbar em{font-style:normal;color:var(--gold,#ffcc33);display:inline-flex;align-items:center;gap:2px}
+.pbar svg{width:13px;height:13px;display:inline-block}
+.pbar .track{display:block;height:7px;border-radius:7px;background:rgba(0,0,0,.4);margin-top:4px;overflow:hidden}
+.pbar .track i{display:block;height:100%;border-radius:7px;background:linear-gradient(90deg,#ffd9a8,#ffb066)}
+.pbar.streak .track i{background:linear-gradient(90deg,#9ff08a,#46c93a)}
+/* missions as a grid of cards */
+.mission-list{display:grid!important;grid-template-columns:repeat(3,1fr);gap:6px}
+.mission{flex-direction:column;align-items:stretch;gap:4px;padding:8px 10px!important}
+.mission .mission-prize{justify-content:flex-start}
+.mission.bonus{grid-column:1/-1;flex-direction:row;align-items:center}
+.mission.bonus .chest-art{width:18px;height:18px}
+/* Trophy Road part cards */
+.new-part{display:grid!important;grid-template-columns:auto 1fr;column-gap:6px;align-items:center;margin-right:8px}
+.new-part .swatch{grid-row:span 2;width:14px;height:26px;border-radius:5px;background:var(--part-color)}
+.new-part b{font-size:12px}.new-part small{font-size:10px;color:var(--muted);font-weight:700}
+@media (prefers-reduced-motion: reduce){.pop-row,.loot{animation:none!important}}

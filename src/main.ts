@@ -13,9 +13,9 @@ import * as R from '@dimforge/rapier3d-compat';
 import { Vector3 } from 'three';
 import { setAISalt, setStyle } from './ai';
 // ── ai: rival roster + progression (src/rivals.ts, src/progression.ts, src/progress-ui.ts) ──
-import {pickRival,practiceRival,setupRival,RIVALS,type RivalSetup} from './rivals';
+import {matchRival,practiceRival,setupRival,machinePower,RIVALS,type RivalSetup} from './rivals';
 import {TROPHY_NEED,migrateProgress,applyMatch,ensureDaily,openChest,PRACTICE_COINS,rerollChest,collectChest,claimMission,claimMissionBonus,dealsFor,buyDeal,dayKey,addMission,commanderLevel,type ProgressFields,type Chest} from './progression';
-import {chestSlots,sheetHTML,resultRows,missionsReady,badge,type Sheet} from './progress-ui';
+import {chestSlots,sheetHTML,resultRows,missionsReady,badge,powerTag,type Sheet} from './progress-ui';
 // ── end ai ──
 import type { HitMark } from './combat';
 import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,ready,copyCells,rank,stats,reward,fresh,partStats} from './catalog';
@@ -69,7 +69,7 @@ let category:'Frame'|'Drive'|'Power'|'Tool'='Frame',sideTab:'parts'|'commander'=
 let settings=false,fps=0,match:Match|null=null,rewarded=false,toastTimer=0,readyPhysics=false,view:View|null=null,webGLError='';
 // ── ai: results summary, the current rival, and which progression sheet is open ──
 let lastRewards:ReturnType<typeof applyMatch>|null=null;
-let rival:RivalSetup|null=null,sheet:Sheet=null,practice=false;
+let rival:(RivalSetup&{playerPower?:number})|null=null,sheet:Sheet=null,practice=false;
 // ── end ai ──
 let sandboxCells=copyCells(save.blueprints[save.build]);
 const blueprint=()=>sandbox?sandboxCells:save.blueprints[save.build];
@@ -247,7 +247,7 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
 // Battle name plate (v0.1.7): big bar = whole-machine HP (every part's HP added up), small core badge = the core's HP,
 // thin blue bar = energy. Losing the core loses the match at once, so the badge turns red when the core is low.
 function plate(side:'you'|'rival'){const you=side==='you',k=you?'p':'e';return `<div class="plate ${side}">
- ${you?'<div class="avatar">YOU</div>':''}<div class="plate-body"><div class="plate-top">${you?`<b>You</b><span class="core-chip" id="${k}CoreChip" title="Core HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span><span id="${k}HP">100%</span>`:`<span id="${k}HP">100%</span><span class="core-chip" id="${k}CoreChip" title="Core HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span><b>${text(rival?.rival.name??'Rival bot')}</b>`}</div>
+ ${you?'<div class="avatar">YOU</div>':''}<div class="plate-body"><div class="plate-top">${you?`<b>You</b>${rival?.playerPower?powerTag(rival.playerPower):''}<span class="core-chip" id="${k}CoreChip" title="Core HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span><span id="${k}HP">100%</span>`:`<span id="${k}HP">100%</span><span class="core-chip" id="${k}CoreChip" title="Core HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span>${rival?powerTag(rival.power):''}<b>${text(rival?.rival.name??'Rival bot')}</b>`}</div>
  <div class="hp"><i id="${k}Bar" style="width:100%"></i></div><div class="thin"><i id="${k}Energy" class="energy" style="width:100%"></i></div></div>
  ${you?'':`<div class="avatar rival-av"${rival?` style="background:${rival.rival.color};color:#0c1424"`:''}>${rival?text(rival.rival.name.slice(0,3).toUpperCase()):'BOT'}</div>`}</div>`}
 function arena(){const auto=driving()==='auto';return `<div class="screen arena">
@@ -272,8 +272,7 @@ function results(){const r=match!.result!,title=r==='VICTORY'?'VICTORY!':r==='DE
  const g=lastRewards!;
  return `<div class="results"><h1 class="lil result-title ${r.toLowerCase()}">${title}</h1><div class="result-reason">${text(match!.reason)}</div>
  <div class="reward-list prog">
-  ${resultRows(g,{icon:ICON},rival)}
-  <div class="reward road-row"><div class="grow"><div class="road-top"><b>Trophy Road</b><span>${m?fmt(save.trophies)+' / '+fmt(m.need):'Complete'}</span></div><div class="bar"><i style="width:${pct}%"></i></div></div><small class="next">${m?'Next: '+m.part.name:'All unlocked'}</small></div>
+  ${resultRows(g,{icon:ICON},rival,save.trophies)}
  </div>
  <div class="row-gap">${r==='DEFEAT'&&!g.practice?'<button class="btn dark" data-act="practice">Practice</button>':''}<button class="btn green lil" data-act="continue">Continue</button></div></div>`}
  // ── end ai ──
@@ -324,8 +323,10 @@ function start(test=false,practiceRun=false){editor?.reset();if(!readyPhysics||!
  // Practice: an easy rival at LV 1 for a small, sure coin payout (no trophies at stake).
  rival=null;practice=practiceRun&&!sandbox&&!test;
  if(test)match=new Match(blueprint(),save.levels,1);
- else{const seed=save.battles+Date.now()%997,def=sandbox?RIVALS[Math.floor(Math.random()*RIVALS.length)]:practice?practiceRival(save.trophies,seed):pickRival(save.trophies,seed,save.recentRivals,save.lossStreak);
-  rival=setupRival(def,save.trophies,{cells:blueprint(),levels:save.levels},practice);
+ else{const seed=save.battles+Date.now()%997,me={cells:blueprint(),levels:save.levels};
+  // real battles: matchmaking by POWER (±15%) inside your trophy band; sandbox: any rival; practice: an easy one
+  rival=sandbox?setupRival(RIVALS[Math.floor(Math.random()*RIVALS.length)],save.trophies,me):practice?setupRival(practiceRival(save.trophies,seed),save.trophies,me,true):matchRival(save.trophies,seed,save.recentRivals,save.lossStreak,me);
+  rival.playerPower=machinePower(me.cells,me.levels);
   match=new Match(blueprint(),save.levels,1,rival.cells,rival.levels);setStyle(match.enemy,rival.style)}
  // ── end ai ──
  match.auto=driving()==='auto';rewarded=false;view.setMatch(match);page='arena';render()}

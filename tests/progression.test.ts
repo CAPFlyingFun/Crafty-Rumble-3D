@@ -5,7 +5,7 @@ import {Match,STEP} from '../src/simulation';
 import {STYLES,setStyle,setAISalt,styleOf,type StyleId} from '../src/ai';
 import {STARTER,ready,validate,BY_ID,fresh,type Cell} from '../src/catalog';
 import {wheelTouch} from '../src/editor';
-import {RIVALS,pickRival,practiceRival,eligibleRivals,setupRival,rivalLevel,partNeed,RIVAL_BY_ID,fairnessIssue,maxBlocks} from '../src/rivals';
+import {RIVALS,pickRival,practiceRival,eligibleRivals,setupRival,rivalLevel,partNeed,RIVAL_BY_ID,fairnessIssue,maxBlocks,machinePower,matchRival,POWER_BAND} from '../src/rivals';
 import {migrateProgress,applyMatch,rollChest,openChest,collectChest,rerollChest,openNowCost,chestOdds,DUPLICATE_CAP,PRACTICE_COINS,
  missionsFor,ensureDaily,claimMission,claimMissionBonus,dealsFor,buyDeal,commanderLevel,roadSteps,streakBonus,CHEST_INFO,CHEST_SLOTS,
  GEMS,TROPHIES,FIRST_WIN,REROLL_GEMS,OVERFLOW_COINS,type ProgressSave} from '../src/progression';
@@ -43,6 +43,12 @@ assert.equal(setupRival(RIVAL_BY_ID['drill-sergeant'],1000,{cells:STARTER,levels
 {const su=setupRival(RIVAL_BY_ID['drill-sergeant'],600);assert(Object.values(su.levels).every(l=>l===3),'rival part levels follow trophies');
  const cc=setupRival(RIVAL_BY_ID.copycat,200,{cells:STARTER,levels:{ram:4}});assert.deepEqual(cc.cells,STARTER,'Copycat copies your build');assert.equal(cc.levels.ram,4)}
 
+// ── POWER matchmaking: rivals within ±15% of your power, under it on a loss streak ──
+assert(machinePower(STARTER)>1000&&machinePower(STARTER,{ram:3})>machinePower(STARTER),'power grows with upgrades');
+{const drill=STARTER.map(c=>c.id==='ram'?{...c,id:'drill' as const}:c);assert(machinePower(drill)>machinePower(STARTER),'a drill adds power');
+ for(const t of [0,120,300,600])for(let i=0;i<12;i++){const me={cells:drill,levels:{drill:2,wood:2}},m=matchRival(t,i,[],0,me);
+  assert(m.power<=m.playerPower*(1+POWER_BAND)+1e-9,`never much stronger: rival power ${m.power} vs you ${m.playerPower} at ${t}`);
+  const easy=matchRival(t,i,[],3,me);assert(easy.power<=easy.playerPower,'on a loss streak the rival is not stronger than you')}}
 // ── Styles: 'balanced' is the classic brain; mirror matches with every style stay fair and finish in time ──
 assert.equal(STYLES.balanced.aggression,.5);assert.equal(STYLES.balanced.boost,.5);assert.equal(STYLES.balanced.feint,0);
 {const m=new Match(STARTER,{});assert.equal(styleOf(m.player).id,'balanced','default style is balanced');setStyle(m.enemy,'turtle');assert.equal(styleOf(m.enemy).id,'turtle');m.dispose()}
@@ -63,10 +69,12 @@ for(const id of ['balanced','feinter','berserker'] as StyleId[]){const t={VICTOR
  const r3=applyMatch(s,{result:'DEFEAT',damage:50,partsBroken:0,ko:false},day);assert.equal(r3.trophies,-8);assert.equal(s.streak,0,'a loss ends the streak');assert.equal(s.bestStreak,2);
  // next day: first win again
  const r4=applyMatch(s,{result:'VICTORY',damage:0,partsBroken:0,ko:false},new Date(2026,11,21,9));assert(r4.firstWin)}
+{const s=newSave();s.roadClaimed=roadSteps(5000).map(r=>r.at);let got=false;for(let i=0;i<5;i++){const r=applyMatch(s,{result:'VICTORY',damage:0,partsBroken:0,ko:false},day);if(i<4)assert(!r.streakChest);else got=r.streakChest}
+ assert(got,'5 wins in a row → bonus chest');}
 assert.equal(streakBonus(1),0);assert.equal(streakBonus(3),20);assert.equal(streakBonus(20),50);
 {const s=newSave();s.trophies=3;const r=applyMatch(s,{result:'DEFEAT',damage:0,partsBroken:0,ko:false},day);assert.equal(r.trophies,-3);assert.equal(s.trophies,0,'trophies never below 0')}
 // chest cycle + full slots pay coins instead
-{const s=newSave();s.roadClaimed=roadSteps(5000).map(r=>r.at);const kinds:string[]=[];for(let i=0;i<CHEST_SLOTS+1;i++){const r=applyMatch(s,{result:'VICTORY',damage:0,partsBroken:0,ko:false},day);kinds.push(r.chest||'none');if(i===CHEST_SLOTS)assert.equal(r.overflowCoins,OVERFLOW_COINS)}
+{const s=newSave();s.roadClaimed=roadSteps(5000).map(r=>r.at);const kinds:string[]=[];for(let i=0;i<CHEST_SLOTS+1;i++){const r=applyMatch(s,{result:'VICTORY',damage:0,partsBroken:0,ko:false},day);kinds.push(r.chest||'none');if(i===CHEST_SLOTS)assert(r.overflowCoins>=OVERFLOW_COINS,"full slots pay coins")}
  assert.deepEqual(kinds,['wood','wood','silver','wood','none'])}
 // Trophy Road rewards: given once when passed, chests arrive ready to open
 {const s=newSave();s.trophies=50;s.roadClaimed=[30];const before=s.credits;const r=applyMatch(s,{result:'VICTORY',damage:0,partsBroken:0,ko:false},day);
@@ -109,7 +117,7 @@ function eligibleParts(){return Object.keys(BY_ID).filter(id=>id!=='core'&&partN
  const s=newSave();ensureDaily(s,day);s.daily.missions=[{kind:'win',goal:2,progress:0,coins:80,gems:3,claimed:false},{kind:'damage',goal:500,progress:0,coins:70,gems:2,claimed:false},{kind:'play',goal:3,progress:0,coins:60,gems:2,claimed:false}];
  for(let i=0;i<3;i++)applyMatch(s,{result:'VICTORY',damage:200,partsBroken:1,ko:false},day);
  assert(s.daily.missions.every(m=>m.progress>=m.goal),'missions fill from battles');const c=s.credits;for(let i=0;i<3;i++)assert(claimMission(s,i));assert.equal(s.credits,c+210);
- assert.equal(claimMission(s,0),null,'claim once');const g=s.gems;assert(claimMissionBonus(s));assert.equal(s.gems,g+5);
+ assert.equal(claimMission(s,0),null,'claim once');const g=s.gems,chests=s.chests.length;assert(claimMissionBonus(s));assert.equal(s.gems,g+5);assert(s.chests.length===chests+1||chests>=4,'all missions → bonus chest');
  ensureDaily(s,new Date(2026,11,21,8));assert(s.daily.missions.every(m=>m.progress===0&&!m.claimed),'new day, new missions')}
 {const s=newSave();const deals=dealsFor('2026-12-20',0,{},STARTER.map(c=>c.id));assert.equal(deals.length,3);
  s.gems=100;const lvl=deals.find(d=>d.levelUp)!;assert.equal(buyDeal(s,lvl,day),null);assert.equal(s.levels[lvl.levelUp!],2);assert.match(buyDeal(s,lvl,day)!,/Already/);
