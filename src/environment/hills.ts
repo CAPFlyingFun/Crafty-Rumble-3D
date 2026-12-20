@@ -266,6 +266,10 @@ export class HillsTerrain extends Terrain {
   override assistHeight(x: number) {
     return this.at(x);
   }
+  /** lead (v0.1.12): the top of the drawn block column at x (the ladybug walks on the blocks, not the smoothed physics). */
+  override surfaceHeight(x: number) {
+    return this.top(Math.floor((x + HALF) / V));
+  }
 
   /** (Re)build the heightfield collider for chunk c from its columns. */
   private buildChunk(c: number) {

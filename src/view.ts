@@ -352,7 +352,7 @@ export class View {
       if (this.frame % 5 === 0) this.match.terrain.updateGeometry(this.clock, detail);
       // ── env: dirt clods every frame; butterflies/motes follow the camera ──
       this.match.terrain.tick(dt);
-      this.backdrop?.update(this.clock, dt, this.camX, this.match ? (x) => this.match!.terrain.assistHeight(x) : undefined);
+      this.backdrop?.update(this.clock, dt, this.camX, this.match ? (x) => this.match!.terrain.surfaceHeight(x) : undefined);
       // ── end env ──
     } else half = 3;
     // ── weapons: combat effects + light screen shake (arena only) ──
