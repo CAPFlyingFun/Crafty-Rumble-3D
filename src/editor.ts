@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { BY_ID, CELL, copyCells, key, validate, type Cell, type PartId } from './catalog';
 import { createPart, WHEELS } from './parts';
+import { BIG_WHEEL } from './household'; // ── parts ──
 
 export type EditorMode = 'place' | 'replace' | 'move' | 'remove' | 'orbit';
 export type Point = Pick<Cell, 'x' | 'y' | 'z'>;
@@ -22,22 +23,39 @@ export interface EditPlan {
   noop?: boolean;
 }
 const same = (a: Point, b: Point) => key(a) === key(b);
+// ── parts: wheel spacing for every wheel size (v0.1.11) ──
 /**
  * Round wheels are a bit bigger than one block (so they reach the ground under the chassis).
- * Two of them right next to each other (one step apart in x or y, same side) would overlap,
- * so that spot is not allowed. Returns a message, or null when the wheel at `at` is fine.
+ * Two wheels in the same row (same z) overlap when the distance between their centres is less
+ * than their two radii added up:
+ *  - normal wheels (radius ≈ 0.5–0.64): side by side is too close, diagonal is fine (same as before).
+ *  - big wheels (radius > BIG_WHEEL, e.g. jar lid, large tire): their disc also covers the blocks
+ *    around them in their row, so those 8 cells must stay empty. They join the machine sideways
+ *    (through the block next to them in z), like every wheel does.
+ * Checks the part at `at` both ways (as a wheel, and as a block next to a big wheel).
+ * Returns a message, or null when that spot is fine.
  */
 export function wheelTouch(cells: Cell[], at: Point): string | null {
   const here = cells.find((c) => same(c, at));
-  if (!here || !WHEELS[here.id]) return null;
-  const near = cells.find(
-    (c) =>
-      WHEELS[c.id] &&
-      c.z === at.z &&
-      Math.abs(c.x - at.x) + Math.abs(c.y - at.y) === 1,
-  );
-  return near ? 'Too close: wheels would touch. Leave one block between wheels.' : null;
+  if (!here) return null;
+  const mine = WHEELS[here.id];
+  for (const c of cells) {
+    if (c === here || c.z !== at.z) continue;
+    const other = WHEELS[c.id],
+      dx = c.x - at.x,
+      dy = c.y - at.y;
+    if (mine && other && Math.hypot(dx, dy) < mine.radius + other.radius - 0.01)
+      return 'Too close: wheels would touch. Leave one block between wheels.';
+    // a big wheel's disc against a plain block (closest point of the block's square to the wheel centre)
+    const big = mine && mine.radius > BIG_WHEEL ? mine : other && other.radius > BIG_WHEEL ? other : null;
+    if (big && !(mine && other)) {
+      const near = Math.hypot(Math.max(0, Math.abs(dx) - 0.5), Math.max(0, Math.abs(dy) - 0.5));
+      if (near < big.radius - 0.02) return 'Big wheel needs room: keep the cells around it in its row empty.';
+    }
+  }
+  return null;
 }
+// ── end parts ──
 /**
  * Plan putting `part` at an exact grid spot (used by the ghost: X/Y/Z nudges move `target`).
  *  place   → a new part at target (must be empty)

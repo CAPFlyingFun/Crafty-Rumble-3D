@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { type Cell, CELL } from './catalog';
 import { createPart } from './parts';
+import { tickPartAnimations } from './partkit'; // ── parts ──
 import { type Match } from './simulation';
 import { seed } from './terrain';
 function texTree() {
@@ -313,6 +314,7 @@ export class View {
     this.camera.bottom = -half;
     this.camera.updateProjectionMatrix();
     this.renderer.shadowMap.enabled = detail > 0.6;
+    tickPartAnimations(now); // ── parts: motor gears, wind-up keys, battery LEDs ──
     this.renderer.render(this.scene, this.camera);
     this.frame++;
   }
