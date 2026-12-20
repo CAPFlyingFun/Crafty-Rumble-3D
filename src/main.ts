@@ -26,12 +26,15 @@ import {collisionDebug} from './collision';
 // ── env: experimental hills arena toggle ──
 import {hillsEnabled,setHillsEnabled} from './environment/hills';
 // ── lead (v0.1.12): machine size classes (Micro / Small playable; Medium+ coming soon) ──
+// ── lead (v0.1.15): sound & music, and phone preferences (controls / sound) ──
+import {unlock as unlockAudio,setVolumes,setMusic,sfx} from './audio/sound';
+import {getPrefs,setPref,applyBodyPrefs,canVibrate,buzz} from './prefs';
 import {SIZE_CLASSES,SIZE_BY_ID,validateClass,classPlayable,DEFAULT_CLASS,type SizeClassId} from './sizeclass';
 // ── end env ──
 import {initGraphics,getGraphics,setGraphics,onFps,perfFrame,averageFps,type QualitySetting} from './perf';
 import './style.css';
 
-const VERSION='v0.1.14';
+const VERSION='v0.1.15';
 const app=document.getElementById(import.meta.env.MODE==='inline'?'cr-inline-root-011':'app') as HTMLDivElement;
 const STORE='crafty-rumble-v0.1';
 
@@ -267,6 +270,41 @@ addEventListener('resize',()=>requestAnimationFrame(frameInsets));
 // ── end ui ──
 // ───────────── Size classes (lead v0.1.12) ─────────────
 let sizePicker=false;
+// ───────────── Settings tabs (lead v0.1.15) ─────────────
+let settingsTab:'game'|'controls'|'sound'|'stats'|'about'='game';
+/** What's new, newest first (shown in Settings → About). */
+const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.15',['Settings tabs: Game, Controls, Sound, Stats and About','Sound effects for every weapon, crash and K.O., plus music','Bigger or smaller battle buttons, left-handed layout, vibration','Your stats, and a Check for updates button']],
+ ['v0.1.14',['Shop sorted by part type','Anthill Airways bugs walk and fly around the arena']],
+ ['v0.1.13',['Smooth hills & digging arena (TCS density terrain)']],
+ ['v0.1.12',['Machine size picker (Micro / Small)','Every toothpick collides on its own','Stuck machines back up and try again','Save code Copy / Paste buttons']],
+];
+function settingsBody(){const pr=getPrefs();
+ const seg=(k:string,cur:string,opts:[string,string][])=>`<div class="seg">${opts.map(([v,l])=>`<button data-pref="${k}" data-val="${v}" class="${cur===v?'on':''}">${l}</button>`).join('')}</div>`;
+ if(settingsTab==='controls')return `<div class="settings-col wide"><h3>Battle buttons</h3>
+  <div class="setting">Button size<small>drive, BOOST and TOOL</small>${seg('buttons',pr.buttons,[['small','Small'],['medium','Medium'],['large','Large']])}</div>
+  <div class="setting">Layout<small>${pr.lefty?'drive on the right, TOOL on the left':'drive on the left, TOOL on the right'}</small>${seg('lefty',pr.lefty?'on':'off',[['off','Right-handed'],['on','Left-handed']])}</div>
+  <div class="setting">Vibrate on big hits<small>${canVibrate()?'buzzes when your machine is hit hard':'not supported on this phone (iPhones block it for web games)'}</small>${seg('vibrate',pr.vibrate?'on':'off',[['on','On'],['off','Off']])}</div></div>`;
+ if(settingsTab==='sound')return `<div class="settings-col wide"><h3>Sound</h3>
+  <label class="setting">Sound effects<small>hits, crashes, countdown, K.O.</small><span class="slider"><input type="range" min="0" max="100" step="5" value="${pr.sfx}" data-setting="sfx"><em id="sfxVal">${pr.sfx}</em></span></label>
+  <label class="setting">Music<small>calm on menus, drums in battle</small><span class="slider"><input type="range" min="0" max="100" step="5" value="${pr.music}" data-setting="music"><em id="musicVal">${pr.music}</em></span></label>
+  <p class="small">Tip: if you hear nothing on iPhone, check the silent switch on the side of your phone.</p></div>`;
+ if(settingsTab==='stats'){const b=save.battles??0,w=save.wins,l=save.losses,d=Math.max(0,b-w-l),t=save.totals??{damage:0,partsBroken:0,kos:0};
+  const tile=(v:string,k:string)=>`<div class="stat-tile"><b>${v}</b><small>${k}</small></div>`;
+  return `<div class="stats-grid">${tile(fmt(b),'Battles')}${tile(fmt(w),'Wins')}${tile(fmt(l),'Losses')}${tile(fmt(d),'Draws')}${tile(w+l?Math.round(100*w/(w+l))+'%':'–','Win rate')}${tile(fmt(save.bestStreak??0),'Best win streak')}${tile(fmt(save.trophies),'Trophies')}${tile(fmt(t.kos),'K.O.s')}${tile(fmt(Math.round(t.damage)),'Damage dealt')}${tile(fmt(t.partsBroken),'Parts broken')}</div>`}
+ if(settingsTab==='about')return `<div class="about"><div class="about-head"><b class="lil">Crafty Rumble 3D</b><span class="ver">Version ${VERSION}</span><button class="btn green small" data-act="checkUpdate">Check for updates</button></div>
+  <div class="whats-new">${WHATS_NEW.map(([v,items],i)=>`<div class="wn ${i?'':'latest'}"><h4>${v}${i?'':' · this version'}</h4><ul>${items.map(x=>`<li>${x}</li>`).join('')}</ul></div>`).join('')}</div>
+  <p class="small">Progress is saved on this device · no real-money purchases</p></div>`;
+ return '';
+}
+/** Settings → About: ask the service worker for a newer build right now. */
+async function checkUpdate(){
+ if(!('serviceWorker'in navigator)||!location.protocol.startsWith('http'))return toast(`You're on ${VERSION}`);
+ const reg=await navigator.serviceWorker.getRegistration().catch(()=>undefined);if(!reg)return toast(`You're on ${VERSION}`);
+ toast('Checking for updates…');
+ try{await reg.update()}catch{return toast('Couldn\'t check right now (offline?)')}
+ if(reg.installing||reg.waiting){toast('Update found! Reloading…');setTimeout(()=>location.reload(),1200)}
+ else toast(`You have the latest version (${VERSION})`)}
 const cls=():SizeClassId=>save.sizeClass??DEFAULT_CLASS;
 /** The class's own rule for a layout (Small = today's rules, nothing extra). */
 const classIssue=(cells:Cell[])=>cls()==='small'?null:validateClass(cells,cls());
@@ -363,7 +401,8 @@ function shop(){const upgrade=shopTab==='upgrades';return `<div class="screen sh
 // Every option is a <select> (big native picker on iPhone, easy to tap).
 function settingsModal(){const g=getGraphics(),onOff=(k:string,on:boolean)=>`<select data-setting="${k}"><option value="on" ${on?'selected':''}>On</option><option value="off" ${on?'':'selected'}>Off</option></select>`;
  return `<div class="modal-bg"><section class="modal card" role="dialog" aria-label="Settings"><div class="row-gap spread modal-head"><h2 class="lil">Settings</h2><button class="icon-btn" data-act="settings" aria-label="Close">✕</button></div>
- ${saveMode?savePanel():''}<div class="settings-grid" ${saveMode?'hidden':''}>
+ <div class="settings-tabs" ${saveMode?'hidden':''}>${([['game','Game'],['controls','Controls'],['sound','Sound'],['stats','Stats'],['about','About']] as const).map(([k,l])=>`<button data-stab="${k}" class="${settingsTab===k?'on':''}">${l}</button>`).join('')}</div>
+ ${saveMode?savePanel():settingsTab!=='game'?settingsBody():''}<div class="settings-grid" ${saveMode||settingsTab!=='game'?'hidden':''}>
  <div class="settings-col"><h3>Game</h3>
  <label class="setting">Battle driving<select data-setting="drive"><option value="manual" ${driving()==='manual'?'selected':''}>Manual</option><option value="auto" ${driving()==='auto'?'selected':''}>Auto (AI drives)</option></select></label>
  <label class="setting">Sandbox<small>all parts, no rewards</small>${onOff('sandbox',sandbox)}</label>
@@ -374,8 +413,8 @@ function settingsModal(){const g=getGraphics(),onOff=(k:string,on:boolean)=>`<se
  <label class="setting">Glass effects<small>blur behind panels</small>${onOff('glass',g.glass)}</label>
  <label class="setting">FPS counter<small>5-second average</small>${onOff('fps',g.fps)}</label></div>
  </div>
- <div class="settings-actions" ${saveMode?'hidden':''}><button class="btn dark small" data-act="howto">How to play</button><button class="btn dark small" data-act="exportSave">Export save code</button><button class="btn dark small" data-act="importSave">Import save code</button></div>
- <div class="modal-foot"><p class="small">${VERSION} · progress is saved on this device · no real-money purchases</p><button class="btn green lil" data-act="settings">Done</button></div></section></div>`}
+ <div class="settings-actions" ${saveMode||settingsTab!=='game'?'hidden':''}><button class="btn dark small" data-act="howto">How to play</button><button class="btn dark small" data-act="exportSave">Export save code</button><button class="btn dark small" data-act="importSave">Import save code</button></div>
+ <div class="modal-foot"><p class="small ver-line">Version <b>${VERSION}</b></p><button class="btn green lil" data-act="settings">Done</button></div></section></div>`}
 
 // ───────────── First-time guide (ui v0.1.11) ─────────────
 // Reviews of games like ours say new players aren't told how to play. So: 4 short tips, each pointing at
@@ -435,7 +474,12 @@ function loadSave(){const code=$<HTMLTextAreaElement>('saveCode')?.value.trim();
 // ───────────── Render ─────────────
 const canvas=document.createElement('canvas');canvas.setAttribute('aria-label','3D game view');
 let editor:WorkshopEditor|null=null;
+// lead (v0.1.15): buzz when YOUR machine takes a big hit (Settings → Controls; phones that allow it)
+let lastHP=-1,lastParts=-1;
+function buzzOnHit(){if(!match)return;const p=match.player,hp=p.parts.reduce((a,x)=>a+(x.active?x.hp:0),0),n=p.active.length;
+ if(lastHP>=0&&!match.result){if(n<lastParts)buzz(70);else if(lastHP-hp>=8)buzz(25)}lastHP=hp;lastParts=n}
 function render(){
+ setMusic(true,page==='arena'&&!!match&&!match.result); // lead v0.1.15: drums in battle, calm on menus and results
  if(page!=='garage')editor?.reset();
  const trayScroll=document.querySelector('.partgrid')?.scrollTop||0;   // keep the parts list where you scrolled it
  const body=page==='home'?home():page==='garage'?garage():page==='shop'?shop():arena();
@@ -521,6 +565,8 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
  if(d.commander){save.commander=d.commander as CommanderId;persist();render();toast(commander().name+' is your commander');return}
  if(d.prog)return progAction(d.prog,d.arg);   // ── ai: chests / missions / daily / road ──
  if(d.size)return pickSize(d.size as SizeClassId); // lead v0.1.12
+ if(d.stab){settingsTab=d.stab as typeof settingsTab;saveMode=null;render();return} // lead v0.1.15
+ if(d.pref){const v=d.val!;if(d.pref==='buttons')setPref('buttons',v as 'small'|'medium'|'large');else if(d.pref==='lefty')setPref('lefty',v==='on');else if(d.pref==='vibrate'){setPref('vibrate',v==='on');if(v==='on')buzz(40)}render();return}
  if(d.edit){setEdit(d.edit as EditorMode);return}
  if(d.build){save.build=d.build as Save['build'];if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);editMode=save.build==='Fixed'?'replace':'place';editor?.reset();persist();render();return}
  if(d.mode){save.mode.landscape=d.mode as 'auto'|'manual';if(match){match.auto=driving()==='auto';match.input={drive:0,tool:false,boost:false}}held.clear();persist();render();return}
@@ -531,6 +577,7 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
   case'exportSave':exportSave();break;
   case'importSave':importSave();break;
   case'saveBack':saveMode=null;render();break;
+  case'checkUpdate':checkUpdate();break; // lead v0.1.15
   case'copySave':copySave();break;case'pasteSave':pasteSave();break;case'loadSave':loadSave();break; // lead v0.1.12
   case'reload':location.reload();break;
   case'closeUp':upCard=null;render();break;
@@ -547,7 +594,10 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
   case'quit':leave('home');render();break;
   case'pause':if(match&&!match.result){match.paused=!match.paused;match.input={drive:0,tool:false,boost:false};held.clear();render()}break;
  }});
-app.addEventListener('change',e=>{const a=e.target as HTMLSelectElement,k=a.dataset.setting;
+// lead (v0.1.15): volume sliders apply while you drag (and play a sample tick for effects)
+app.addEventListener('input',e=>{const a=e.target as HTMLInputElement,k=a.dataset.setting;if(k!=='sfx'&&k!=='music')return;
+ const v=+a.value;setPref(k,v);const pr=getPrefs();setVolumes(pr.sfx,pr.music);const em=$(k+'Val');if(em)em.textContent=String(v)});
+app.addEventListener('change',e=>{const a=e.target as HTMLSelectElement,k=a.dataset.setting;if(k==='sfx'){sfx.tap();return}
  if(k==='drive'){save.mode.landscape=a.value as 'auto'|'manual';if(match)match.auto=driving()==='auto'}
  else if(k==='quality')setGraphics({quality:a.value as QualitySetting});
  else if(k==='glass')setGraphics({glass:a.value==='on'});
@@ -581,7 +631,8 @@ window.addEventListener('pointercancel',e=>{if(paletteDrag&&e.pointerId===palett
 const held=new Set<string>();
 function command(){if(!match)return;match.input={drive:Number(held.has('forward'))-Number(held.has('reverse')),tool:held.has('tool'),boost:held.has('boost')}}
 app.addEventListener('pointerdown',e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-hold]');if(!b)return;e.preventDefault();
- if(b.dataset.hold==='boost'&&match&&match.player.energy/match.player.maxEnergy<BOOST_MIN){b.classList.remove('nope');void b.offsetWidth;b.classList.add('nope');toast('Boost not ready: battery too low');return}b.setPointerCapture(e.pointerId);held.add(b.dataset.hold!);b.classList.add('held');command()});
+ if(b.dataset.hold==='boost'&&match&&match.player.energy/match.player.maxEnergy<BOOST_MIN){b.classList.remove('nope');void b.offsetWidth;b.classList.add('nope');toast('Boost not ready: battery too low');return}if(b.dataset.hold==='boost')sfx.boost(); // lead v0.1.15
+ b.setPointerCapture(e.pointerId);held.add(b.dataset.hold!);b.classList.add('held');command()});
 for(const ev of ['pointerup','pointercancel','lostpointercapture'])app.addEventListener(ev,e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-hold]');if(b){held.delete(b.dataset.hold!);b.classList.remove('held');command()}});
 const kmap:Record<string,string>={a:'reverse',arrowleft:'reverse',d:'forward',arrowright:'forward',' ':'tool',shift:'boost'};
 addEventListener('keydown',e=>{if(page==='garage'&&editor?.pending&&!settings){const k=e.key,n:Record<string,[number,number,number]>={ArrowLeft:[-1,0,0],ArrowRight:[1,0,0],ArrowUp:[0,1,0],ArrowDown:[0,-1,0],q:[0,0,-1],e:[0,0,1],Q:[0,0,-1],E:[0,0,1]};
@@ -618,7 +669,7 @@ function updateIntro(now:number,dt:number){if(!intro||!match)return;if(match.pau
  if(t<INTRO.find){key='find';html=`<div class="intro-find"><i class="spinner"></i>Finding opponent…</div>`}
  else if(t<INTRO.vs){key='vs';html=`<div class="intro-find found">Opponent found!</div><div class="intro-vs">${introCard('you')}<b class="vs lil">VS</b>${introCard('rival')}</div>${weatherChip()}<small class="intro-skip">tap to skip</small>`}
  else{const n=Math.floor((t-INTRO.vs)/INTRO.count);key='c'+n;html=`<div class="count lil ${n>=3?'go':''}">${n>=3?'RUMBLE!':3-n}</div>`}
- if(key!==intro.key){intro.key=key;el.innerHTML=html}}
+ if(key!==intro.key){intro.key=key;el.innerHTML=html;if(key[0]==='c')sfx.count(key==='c3')}} // lead v0.1.15: countdown beeps
 app.addEventListener('click',e=>{if(intro&&(e.target as HTMLElement).closest('#intro')){intro.test=false;intro.start=performance.now()-(INTRO.vs+3*INTRO.count)*1000*INTRO_SCALE}});
 // The boost button's ring shows battery energy; boosting needs some left ("Boost not ready" otherwise).
 const BOOST_MIN=.15;
@@ -631,6 +682,7 @@ function boostRing(){const b=$('boostBtn');if(!b||!match)return;const e=match.pl
 const FINISH_SHOW=1.6;let koShown=false;
 function ko(){const scr=document.querySelector('.arena');if(!scr||!match)return;const r=match.result,el=document.createElement('div');
  el.className=`ko-banner lil ${r==='VICTORY'?'win':r==='DEFEAT'?'lose':'draw'}`;
+ if(r)sfx.result(r); // lead v0.1.15
  el.innerHTML=`<b>${r==='VICTORY'?'K.O.!':r==='DEFEAT'?'OUCH!':'STALEMATE!'}</b><small>${text(match.reason)}</small>`;scr.appendChild(el)}
 
 // ───────────── Blender-style axis gizmo (Workshop) ─────────────
@@ -693,8 +745,11 @@ function loop(now:number){const dt=Math.min(.12,(now-last)/1000);last=now;perfFr
  else if(match&&page==='arena'){accum+=dt;let steps=0;while(accum>=STEP&&steps<7){match.tick(STEP);accum-=STEP;steps++}
   if(match.result&&!koShown){koShown=true;ko()}
   if(match.result&&!rewarded&&match.finish>=FINISH_SHOW){payout();render()}
-  damageNumbers();if(now-lastHud>120){hud();boostRing();lastHud=now}}
+  buzzOnHit();damageNumbers();if(now-lastHud>120){hud();boostRing();lastHud=now}}
  if(page==='garage'){easeView(dt);if(view&&canvas.isConnected)view.render(now);drawGizmo()}else if(view&&canvas.isConnected)view.render(now);requestAnimationFrame(loop)}
+// ── lead (v0.1.15): phone prefs on <body>, sound volumes, and audio unlocked by the first tap ──
+applyBodyPrefs();{const pr=getPrefs();setVolumes(pr.sfx,pr.music)}
+document.addEventListener('pointerdown',e=>{unlockAudio();const b=(e.target as HTMLElement).closest('button');if(b&&!b.dataset.hold)sfx.tap()},true);
 // FPS badge: the 5-second average, plus the preset letter while Auto is choosing (e.g. "57 FPS · M")
 onFps((avg,q)=>{fps=Math.round(avg);const el=$('fps');if(el)el.textContent=`${fps} FPS${getGraphics().quality==='auto'?' · '+q.level[0].toUpperCase():''}`});
 async function init(){
