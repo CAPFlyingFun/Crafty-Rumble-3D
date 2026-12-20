@@ -16,8 +16,18 @@ export type PartId =
   | 'gear'
   | 'axle'
   // ── parts: household part ids (v0.1.11, see the HOUSEHOLD section below) ──
-  | HouseholdId;
-// ── end parts ──
+  | HouseholdId
+  // ── end parts ──
+  // ── weapons: new household weapons (v0.1.11) ──
+  | 'pencil'
+  | 'fork'
+  | 'whisk'
+  | 'stapler'
+  | 'flipper'
+  | 'tape'
+  | 'bander'
+  | 'magnifier';
+  // ── end weapons ──
 /**
  * One buildable part. Every part has HP and Mass; the other stats only matter for some part types
  * (v0.1.7 battle redo). Agents A (driving) and D (Workshop) read these exact field names.
@@ -143,21 +153,57 @@ export const PARTS: Part[] = [
   p('can', 'Soda-can armor', 'Frame', 53, 0.38, 31, 1, 0xb0bec5, 'Thin metal shielding.', { defense: 0.3 }),
   // Tools: ATK per hit × hits per second = damage per second (ram 8, drill 22, saw 27 — same as v0.1.6).
   // energyPerHit × hitsPerSec ≈ the old energy-per-second (ram 0.35, drill 1.8, saw 2.6).
-  p('ram', 'Toothpick ram', 'Tool', 30, 0.22, 17, 1, 0xdab688, 'Passive little spikes.', {
+  p('ram', 'Toothpick ram', 'Tool', 30, 0.22, 17, 1, 0xdab688, 'Cheap toothpick spikes. Every hit shoves the rival back, and charging in with it hits extra hard.', {
     atk: 4,
     hitsPerSec: 2,
     energyPerHit: 0.175,
   }),
-  p('drill', 'Twist drill', 'Tool', 50, 0.72, 65, 1, 0xe6aa60, 'Steady contact damage and dirt removal.', {
+  p('drill', 'Twist drill', 'Tool', 50, 0.72, 65, 1, 0xe6aa60, 'Spinning bit: steady damage that bores through weapons into the part behind. Digs dirt.', {
     atk: 4.4,
     hitsPerSec: 5,
     energyPerHit: 0.36,
   }),
-  p('saw', 'Rotary blade', 'Tool', 44, 0.6, 77, 3, 0xb4c5c7, 'Fast contact damage.', {
+  p('saw', 'Rotary blade', 'Tool', 44, 0.6, 77, 3, 0xb4c5c7, 'Fast spinning blade: the most damage up close, but hungry for energy.', {
     atk: 9,
     hitsPerSec: 3,
     energyPerHit: 0.87,
   }),
+  // ── weapons: new household weapons (v0.1.11) ──
+  // Each one has its own job (see src/weapons/defs.ts for HOW it attacks). They are NOT balanced to be
+  // equal on purpose: pick the one that suits your machine. DPS = atk × hitsPerSec when every hit lands.
+  p('pencil', 'Pencil lance', 'Tool', 22, 0.2, 24, 1, 0xf2c23a,
+    'Longest reach. Pokes first and punches through weapons and armor, but weak hits and a brittle shaft.', {
+    atk: 5, hitsPerSec: 1.6, energyPerHit: 0.3,
+  }),
+  p('fork', 'Fork prongs', 'Tool', 34, 0.34, 38, 1, 0xc9d1d4,
+    'Four prongs, each lands its own hit. Shreds wide, flat bodies; poor against a narrow tip.', {
+    atk: 1.6, hitsPerSec: 3, energyPerHit: 0.18,
+  }),
+  p('whisk', 'Egg-beater whisk', 'Tool', 36, 0.42, 58, 2, 0xd8dde0,
+    'Whirls fast with tiny hits. Double damage on light parts, half on armor.', {
+    atk: 1.5, hitsPerSec: 8, energyPerHit: 0.1,
+  }),
+  p('stapler', 'Stapler smasher', 'Tool', 52, 0.95, 70, 2, 0x3b6fb6,
+    'Slow, heavy CHOMP. Big hits that shake parts loose and shove the rival back. Heavy and hungry.', {
+    atk: 16, hitsPerSec: 0.6, energyPerHit: 2.6,
+  }),
+  p('tape', 'Tape roller', 'Tool', 40, 0.4, 30, 1, 0xe9e4cf,
+    'Sticky! Each hit gums up the rival for 2 s: slower wheels, weaker pushes and a slower weapon. Low damage.', {
+    atk: 4, hitsPerSec: 2, energyPerHit: 0.25,
+  }),
+  p('flipper', 'Spring flipper', 'Tool', 34, 0.6, 82, 3, 0x7fbf5a,
+    'A spatula on a spring: FLINGS the rival into the air; it slams down on its own parts. Little direct damage.', {
+    atk: 6, hitsPerSec: 0.25, energyPerHit: 3,
+  }),
+  p('bander', 'Rubber-band shooter', 'Tool', 34, 0.3, 88, 3, 0xe0604a,
+    'Shoots rubber bands from range. Hits before they reach you, but drinks energy and is flimsy.', {
+    atk: 9, hitsPerSec: 1.3, energyPerHit: 1,
+  }),
+  p('magnifier', 'Magnifier heat beam', 'Tool', 24, 0.36, 110, 3, 0x9fd8ff,
+    'Focuses sunlight into a long beam that ignores armor. Low damage, very energy hungry, fragile glass.', {
+    atk: 2.2, hitsPerSec: 6, energyPerHit: 0.2,
+  }),
+  // ── end weapons ──
   p('gear', 'Brass gear', 'Drive', 34, 0.38, 39, 2, 0xc2924a, 'Decorative transmission block for now.'),
   p('axle', 'Mini axle', 'Drive', 32, 0.32, 21, 1, 0x909fa6, 'Structural axle adapter for now.'),
   // ── parts: household parts are added from HOUSEHOLD (below) ──
@@ -220,6 +266,9 @@ export const BY_ID = Object.fromEntries(PARTS.map((p) => [p.id, p])) as Record<P
 const HOLD: Partial<Record<PartId, number>> = {
   core: 140, sugar: 30, wood: 90, cardboard: 50, stick: 60, cap: 55, tire: 75, track: 90,
   battery: 70, motor: 75, can: 95, ram: 60, drill: 85, saw: 80, gear: 80, axle: 70,
+  // ── weapons: holding strength of the new weapons (a weapon's mount is as strong as the weapon) ──
+  pencil: 45, fork: 120, whisk: 70, stapler: 95, tape: 70, flipper: 85, bander: 80, magnifier: 75,
+  // ── end weapons ──
 };
 for (const part of PARTS) part.hold ??= HOLD[part.id]; // parts: household parts bring their own hold
 export interface Cell {
