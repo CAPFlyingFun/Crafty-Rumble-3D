@@ -68,6 +68,66 @@ const CLASH_MEMORY = 0.5,
 
 type State = "CHARGE" | "FIGHT" | "BACKOFF" | "RIGHTING";
 
+/* ───────────── Fighting styles (v0.1.11, agent ai) ─────────────
+ * Every rival has a personality. A style is a handful of knobs that bend the SAME state machine
+ * above, so all styles stay fair and easy to read (no special cheating rules, no extra speed).
+ *
+ *  aggression  0..1   how long it keeps grinding once in contact before judging the fight, and how
+ *                     much "no progress" it tolerates before backing off. 0.5 = the classic brain.
+ *  backoff     [min,max] m  how far it reverses for a new run-up (bigger = harder crash hits).
+ *  boost       0..1   boost appetite: starts boosting further away and with less energy left. 0.5 = classic.
+ *  retreat     0..1   own-HP share below which, after losing a trade, it backs off extra far (0 = never).
+ *  rage        0..1   own-HP share below which it boosts while pushing in a fight (berserker). 0 = never.
+ *  feint       0..1   chance per charge to fake: brake just before contact, hop back, then charge in again.
+ *  cruise      0..1   drive strength while still far away (1 = full speed, turtles creep in).
+ *
+ * The "balanced" style uses exactly the old numbers and draws no extra random numbers, so the
+ * player's Auto driving and every mirror match behave exactly as in v0.1.10.
+ */
+export type StyleId =
+  | "balanced"
+  | "rammer"
+  | "cautious"
+  | "feinter"
+  | "turtle"
+  | "saver"
+  | "berserker";
+export interface FightStyle {
+  id: StyleId;
+  /** Short name shown in the UI. */
+  label: string;
+  aggression: number;
+  backoff: [number, number];
+  boost: number;
+  retreat: number;
+  rage: number;
+  feint: number;
+  cruise: number;
+}
+export const STYLES: Record<StyleId, FightStyle> = {
+  balanced: { id: "balanced", label: "Balanced", aggression: 0.5, backoff: [BACKOFF_MIN, BACKOFF_MAX], boost: 0.5, retreat: 0, rage: 0, feint: 0, cruise: 1 },
+  // Long run-ups and big boosted crashes; short grinds.
+  rammer: { id: "rammer", label: "Rammer", aggression: 0.3, backoff: [2.4, 3.4], boost: 0.9, retreat: 0, rage: 0, feint: 0, cruise: 1 },
+  // Pokes, backs off early, runs away further when hurt.
+  cautious: { id: "cautious", label: "Cautious", aggression: 0.25, backoff: [1.8, 2.8], boost: 0.45, retreat: 0.6, rage: 0, feint: 0, cruise: 0.9 },
+  // Fakes charges to bait you into wasting boost, then comes in for real.
+  feinter: { id: "feinter", label: "Trickster", aggression: 0.45, backoff: [1.4, 2.6], boost: 0.7, retreat: 0, rage: 0, feint: 0.4, cruise: 1 },
+  // Creeps in slowly behind its armor and grinds for a long time.
+  turtle: { id: "turtle", label: "Turtle", aggression: 0.85, backoff: [1.0, 1.6], boost: 0.2, retreat: 0, rage: 0, feint: 0, cruise: 0.6 },
+  // Spends energy carefully: short trips, almost no boost.
+  saver: { id: "saver", label: "Energy saver", aggression: 0.6, backoff: [1.2, 2.0], boost: 0.15, retreat: 0, rage: 0, feint: 0, cruise: 0.85 },
+  // Never lets go; gets angrier (boosted pushing) when hurt.
+  berserker: { id: "berserker", label: "Berserker", aggression: 0.85, backoff: [1.2, 2.0], boost: 1, retreat: 0, rage: 0.55, feint: 0, cruise: 1 },
+};
+
+/** Which style each machine fights with (set by the game for the rival; default = balanced). */
+const styles = new WeakMap<Rover, FightStyle>();
+/** Give a machine a fighting style. Call before the match's first tick. */
+export function setStyle(rover: Rover, style: FightStyle | StyleId) {
+  styles.set(rover, typeof style === "string" ? STYLES[style] : style);
+}
+export const styleOf = (rover: Rover) => styles.get(rover) ?? STYLES.balanced;
+
 /** Everything one machine's AI remembers between frames. */
 export interface Brain {
   state: State;
@@ -87,6 +147,12 @@ export interface Brain {
   blocked: number;
   /** How many times we have charged (handy for debugging / logs). */
   charges: number;
+  /** This machine's fighting style. */
+  style: FightStyle;
+  /** CHARGE: fake the charge when the gap gets below this (m); -1 = a real charge. */
+  feintGap: number;
+  /** True right after a feint: the next charge boosts from further away. */
+  feinted: boolean;
 }
 
 /** Each machine's brain. A WeakMap lets a brain disappear on its own when its machine is gone. */
@@ -128,6 +194,9 @@ export function brainOf(rover: Rover): Brain {
           0x9e3779b1,
         ) | 0,
       charges: 1,
+      style: styleOf(rover),
+      feintGap: -1,
+      feinted: false,
     };
     brains.set(rover, b);
   }
@@ -138,6 +207,16 @@ export function brainOf(rover: Rover): Brain {
 function go(b: Brain, state: State) {
   b.state = state;
   b.timer = 0;
+}
+/** Start a new charge. A feinting style may secretly decide this one is a fake. */
+function charge(b: Brain) {
+  go(b, "CHARGE");
+  b.charges++;
+  // Only styles with feint > 0 draw this random number, so 'balanced' keeps its old random stream.
+  b.feintGap =
+    b.style.feint > 0 && !b.feinted && rand(b) < b.style.feint
+      ? between(b, 1.0, 2.2)
+      : -1;
 }
 
 /**
@@ -186,7 +265,12 @@ export function think(
   const gap = gapBetween(rover, other);
   const inContact = touching || gap < CONTACT_GAP;
   const energy = rover.maxEnergy > 0 ? rover.energy / rover.maxEnergy : 0;
-  const canBoost = energy > BOOST_ENERGY;
+  const st = b.style;
+  // Style knobs turned into numbers. Every formula gives exactly the old constant for 'balanced'
+  // (aggression 0.5, boost 0.5), because (x - 0.5) is then exactly 0.
+  const boostEnergy = BOOST_ENERGY * (1 - (st.boost - 0.5)); // berserker boosts down to 15% energy
+  const boostGap = BOOST_START_GAP * (1 + (st.boost - 0.5) * 1.2); // ...and from further away
+  const canBoost = energy > boostEnergy;
   const tool = hasTool(rover);
   // Tool on only when its rays can actually reach — saves energy when far away.
   const toolOn = tool && gap < TOOL_ON_GAP;
@@ -215,16 +299,25 @@ export function think(
         startFight(b, rover, other, tool);
         return { drive: dir, tool: toolOn, boost: false };
       }
+      // Feint: brake just short of them and hop back, then come in for real (boosting early).
+      if (b.feintGap > 0 && gap < b.feintGap && wallRoom > WALL_MARGIN + 0.4) {
+        b.feintGap = -1;
+        b.feinted = true;
+        const out = backOff(b, dir);
+        b.backTo = gap + between(b, 0.5, 1.1); // only a short hop
+        return out;
+      }
       // Not getting closer although we drive at them? Something is in the way: back off, take a run-up.
       const closing = rover.body.linvel().x * dir; // our speed toward the enemy (m/s)
       b.blocked = closing < BLOCKED_SPEED && b.timer > 0.5 ? b.blocked + dt : 0;
       if (b.blocked > BLOCKED_TIME && wallRoom > WALL_MARGIN + 0.4)
         return backOff(b, dir);
-      // Full speed at them; boost on the final run-up if we can afford it.
+      // Full speed at them (turtles creep while far away); boost on the final run-up if we can afford it.
+      // Right after a feint we boost from further out, to catch them off guard.
       return {
-        drive: dir,
+        drive: st.cruise < 1 && gap > 2.5 ? dir * st.cruise : dir,
         tool: toolOn,
-        boost: canBoost && gap < BOOST_START_GAP,
+        boost: canBoost && gap < (b.feinted ? boostGap * 1.5 : boostGap),
       };
     }
 
@@ -232,19 +325,23 @@ export function think(
       // Did we lose contact (they backed off, or the crash bounced us apart)? Then charge again.
       b.apart = gap > LOST_CONTACT_GAP ? b.apart + dt : 0;
       if (b.apart > 0.3) {
-        go(b, "CHARGE");
-        b.charges++;
+        charge(b);
         return { drive: dir, tool: toolOn, boost: false };
       }
       if (b.timer >= b.window) {
         // Judge the fight window: how much of the enemy's HP did we take away?
         const dealt = b.enemyHPAtStart - other.remaining;
         const taken = b.myHPAtStart - rover.remaining;
-        const stalemate = dealt < STALEMATE_DEALT;
-        const losing = taken > dealt * 1.5 + 0.02; // they hurt us clearly more than we hurt them
+        // Aggressive styles accept a slower grind before calling it a stalemate, and take more punishment.
+        const stalemate = dealt < STALEMATE_DEALT * (1 - (st.aggression - 0.5));
+        const losing =
+          taken > dealt * 1.5 * (1 + (st.aggression - 0.5)) + 0.02; // they hurt us clearly more than we hurt them
         if ((stalemate || losing || !tool) && wallRoom > WALL_MARGIN + 0.4) {
           // Back away and get a run-up for a crash hit.
-          return backOff(b, dir);
+          const out = backOff(b, dir);
+          // Cautious styles run further away when they're hurt and losing the trade.
+          if (losing && rover.remaining < st.retreat) b.backTo = between(b, 3, 4);
+          return out;
         }
         // Either the fight is going fine, or we're pinned against our wall (no room to back off):
         // keep pushing and judge again after the next window.
@@ -259,6 +356,9 @@ export function think(
           return { drive: -dir * 0.7, tool: toolOn, boost: false };
         return { drive: dir, tool: toolOn, boost: canBoost };
       }
+      // Berserker rage: hurt below its rage line, it pushes flat out with boost.
+      if (rover.remaining < st.rage)
+        return { drive: dir, tool: toolOn, boost: canBoost };
       // Keep the nose on them. Pinned against our wall? Push out hard (full drive + boost if we can).
       const pinned = wallRoom < WALL_MARGIN + 0.4;
       return {
@@ -275,8 +375,7 @@ export function think(
         wallRoom < WALL_MARGIN ||
         b.timer > BACKOFF_TIMEOUT
       ) {
-        go(b, "CHARGE");
-        b.charges++;
+        charge(b);
         return { drive: dir, tool: false, boost: canBoost };
       }
       return { drive: -dir, tool: false, boost: false };
@@ -289,16 +388,21 @@ export function think(
 function backOff(b: Brain, dir: number): Input {
   go(b, "BACKOFF");
   b.blocked = 0;
-  b.backTo = between(b, BACKOFF_MIN, BACKOFF_MAX);
+  b.backTo = between(b, b.style.backoff[0], b.style.backoff[1]);
   return { drive: -dir, tool: false, boost: false };
 }
 
 /** Begin a new fight window: pick its length and remember both machines' HP right now. */
 function startFight(b: Brain, rover: Rover, other: Rover, tool: boolean) {
   go(b, "FIGHT");
-  b.window = tool
-    ? between(b, FIGHT_MIN, FIGHT_MAX)
-    : between(b, NO_TOOL_FIGHT_MIN, NO_TOOL_FIGHT_MAX);
+  b.feinted = false;
+  b.feintGap = -1;
+  // Aggressive styles grind longer before judging (×1.4 for berserker), cautious ones shorter.
+  b.window =
+    (tool
+      ? between(b, FIGHT_MIN, FIGHT_MAX)
+      : between(b, NO_TOOL_FIGHT_MIN, NO_TOOL_FIGHT_MAX)) *
+    (1 + (b.style.aggression - 0.5) * 0.8);
   b.enemyHPAtStart = other.remaining;
   b.myHPAtStart = rover.remaining;
   b.apart = 0;
