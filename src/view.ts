@@ -10,6 +10,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { Atmosphere } from './atmosphere';
 // ── end sky ──
 // ── weapons: combat effects (sparks, chips, dust, smoke, bands, beams, shake) ──
+import { playFx } from './audio/sound';
 import { CombatFX } from './fx/combatFx';
 // ── end weapons ──
 // ── env: backyard environment (ground, props, grass, creatures) ──
@@ -359,6 +360,7 @@ export class View {
     this.fx.group.visible = this.mode === 'arena';
     if (this.mode === 'arena') {
       // (fx quality is set from the preset in setQuality(), ui)
+      if (this.match) playFx(this.match.fx); // lead v0.1.15: the same notes make the sounds (before the sparks empty the list)
       this.fx.update(dt, this.match, this.renderer.getDrawingBufferSize(this.bufSize).y / (2 * half));
       this.camera.position.x += this.fx.offset.x;
       this.camera.position.y += this.fx.offset.y;

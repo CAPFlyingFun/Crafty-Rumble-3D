@@ -617,3 +617,37 @@ body.dragging-part{cursor:grabbing}
 .shop-cats button small{opacity:.7;font-size:11px;margin-left:2px}
 .shop-cats button.on{background:var(--accent);color:var(--accent-ink)}
 .shop .shop-grid{top:calc(var(--st) + 104px)}
+/* ── lead (v0.1.15): Settings tabs, segmented choices, sliders, stats and About ── */
+.settings-tabs{display:flex;gap:6px;margin:2px 0 10px;overflow-x:auto;flex-shrink:0}
+.modal>*{flex-shrink:0}
+.settings-tabs button{flex:1;min-width:72px;height:38px;border-radius:12px;background:var(--navy-2);color:#C9D4EC;font-weight:800;font-size:14px}
+.settings-tabs button.on{background:var(--accent);color:var(--accent-ink)}
+.settings-tabs[hidden]{display:none}
+.settings-col.wide{max-width:none}
+.seg{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.seg button{min-height:38px;padding:0 12px;border-radius:10px;background:var(--navy-2);color:#C9D4EC;font-weight:800;font-size:13px}
+.seg button.on{background:#7ee07a;color:#0f2a12}
+.slider{display:flex;align-items:center;gap:10px}
+.slider input[type=range]{width:min(240px,34vw);accent-color:var(--accent,#ffc48a);height:32px}
+.slider em{font-style:normal;font-weight:900;min-width:2.4em;text-align:right}
+.stats-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.stat-tile{background:var(--glass-strong,#1E2A44);border:1px solid var(--glass-edge,#ffffff22);border-radius:14px;padding:8px 10px;display:flex;flex-direction:column}
+.stat-tile b{font-family:'Exo 2',sans-serif;font-size:22px}.stat-tile small{opacity:.75;font-size:12px}
+.about-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.about-head b{font-size:20px}.about-head .ver{font-weight:900;color:var(--accent,#ffc48a);font-size:16px}
+.about-head .btn{margin-left:auto}
+.whats-new{display:flex;flex-direction:column;gap:6px}
+.wn h4{margin:0 0 2px;font-size:14px}.wn.latest h4{color:#7ee07a}
+.wn ul{margin:0;padding-left:18px;font-size:13px;line-height:1.35;opacity:.9}
+.ver-line b{color:var(--accent,#ffc48a)}
+/* battle button size (Settings → Controls) */
+body[data-buttons=small] .pad.left{transform:scale(.82);transform-origin:bottom left}
+body[data-buttons=small] .pad.right{transform:scale(.82);transform-origin:bottom right}
+body[data-buttons=large] .pad.left{transform:scale(1.18);transform-origin:bottom left}
+body[data-buttons=large] .pad.right{transform:scale(1.18);transform-origin:bottom right}
+/* left-handed: drive buttons on the right, BOOST / TOOL on the left */
+body.lefty .pad.left{left:auto;right:var(--sr)}
+body.lefty .pad.right{right:auto;left:var(--sl);flex-direction:row-reverse}
+body.lefty[data-buttons] .pad.left{transform-origin:bottom right}
+body.lefty[data-buttons] .pad.right{transform-origin:bottom left}
+body.lefty .ai-pill{left:auto;right:var(--sr)}
