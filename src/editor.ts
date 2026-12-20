@@ -70,6 +70,8 @@ export function planAt(
   mode: 'place' | 'move' | 'replace' | 'remove' = 'place',
   source?: Cell,
   why?: (part: PartId) => string,
+  /** lead (v0.1.12): extra rule for the machine's size class (block budget, build space, banned parts). */
+  extra?: (next: Cell[]) => string | null,
 ): EditPlan {
   const bad = (message: string): EditPlan => ({ target, part, next: null, message });
   let next = copyCells(cells);
@@ -96,7 +98,7 @@ export function planAt(
     if (next.some((c) => same(c, target))) return bad('This spot is taken.');
     next.push({ ...target, id: part });
   }
-  const issue = validate(next) || wheelTouch(next, target);
+  const issue = validate(next) || wheelTouch(next, target) || (mode === 'place' || mode === 'move' || mode === 'replace' ? extra?.(next) ?? null : null);
   if (issue) return bad(issue === 'Every part must connect to the core.' ? 'Not touching your machine here.' : issue);
   if (mode !== 'move' && !canUse(part, next.filter((c) => c.id === part).length))
     return bad(why ? why(part) : 'Part locked or insufficient inventory.');
@@ -120,6 +122,7 @@ export function editPlan(
   req: EditRequest,
   canUse: (part: PartId, count: number) => boolean,
   fixed = false,
+  extra?: (next: Cell[]) => string | null, // lead (v0.1.12): size-class rule
 ): EditPlan {
   const { mode, hit, source } = req,
     part = mode === 'move' && source ? source.id : mode === 'remove' ? hit.cell.id : req.part;
@@ -156,7 +159,7 @@ export function editPlan(
     if (next.some((c) => same(c, dest))) return bad('This cell is occupied.');
     next.push({ ...dest, id: part });
   }
-  const issue = validate(next) || (mode !== 'remove' ? wheelTouch(next, dest) : null);
+  const issue = validate(next) || (mode !== 'remove' ? wheelTouch(next, dest) ?? extra?.(next) ?? null : null);
   if (issue) return bad(issue);
   if (mode !== 'remove' && mode !== 'move' && !canUse(part, next.filter((c) => c.id === part).length))
     return bad('Part locked or insufficient inventory.');
@@ -186,6 +189,8 @@ interface EditorHooks {
   pendingChanged?: (p: Pending | null) => void;
   /** Why a part can't be used right now (locked, or none left), for the ghost's message. */
   why?: (part: PartId) => string;
+  /** lead (v0.1.12): the size class's own rule for a new layout (null = fine). */
+  extra?: (next: Cell[]) => string | null;
 }
 export class WorkshopEditor {
   /** True while main.ts is dragging a part from the tray; the editor's own hover preview pauses. */
@@ -329,7 +334,7 @@ export class WorkshopEditor {
   private refresh() {
     const p = this.pending;
     if (!p) return;
-    p.plan = planAt(this.hooks.cells(), p.target, p.part, this.hooks.allowed, p.mode, p.source, this.hooks.why);
+    p.plan = planAt(this.hooks.cells(), p.target, p.part, this.hooks.allowed, p.mode, p.source, this.hooks.why, this.hooks.extra);
     this.lastKey = '';
     this.preview(p.plan);
     // remove: a red outline on the block (no X/Y/Z arrows, it isn't moving anywhere)
@@ -406,7 +411,7 @@ export class WorkshopEditor {
     this.hooks.hint(plan.message);
   }
   private plan(hit: Hit, mode: EditorMode, part = this.hooks.part(), source = this.source ?? undefined) {
-    return editPlan(this.hooks.cells(), { mode, part, hit, source }, this.hooks.allowed, this.hooks.fixed());
+    return editPlan(this.hooks.cells(), { mode, part, hit, source }, this.hooks.allowed, this.hooks.fixed(), this.hooks.extra);
   }
   // ───────────── Drag-from-tray support ─────────────
   // The six face directions a new block can attach on.

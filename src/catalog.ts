@@ -177,7 +177,7 @@ export const PARTS: Part[] = [
   }),
   p('fork', 'Fork prongs', 'Tool', 34, 0.34, 38, 1, 0xc9d1d4,
     'Four prongs, each lands its own hit. Shreds wide, flat bodies; poor against a narrow tip.', {
-    atk: 1.6, hitsPerSec: 3, energyPerHit: 0.18,
+    atk: 2, hitsPerSec: 3, energyPerHit: 0.18, // lead v0.1.12: was 1.6 (prongs now meet weapons for real)
   }),
   p('whisk', 'Egg-beater whisk', 'Tool', 36, 0.42, 58, 2, 0xd8dde0,
     'Whirls fast with tiny hits. Double damage on light parts, half on armor.', {
@@ -191,9 +191,9 @@ export const PARTS: Part[] = [
     'Sticky! Each hit gums up the rival for 2 s: slower wheels, weaker pushes and a slower weapon. Low damage.', {
     atk: 7, hitsPerSec: 2, energyPerHit: 0.25, // lead v0.1.11: was 4 (too weak alone)
   }),
-  p('flipper', 'Spring flipper', 'Tool', 34, 0.6, 82, 3, 0x7fbf5a,
+  p('flipper', 'Spring flipper', 'Tool', 28, 0.6, 82, 3, 0x7fbf5a,
     'A spatula on a spring: FLINGS the rival into the air; it slams down on its own parts. Little direct damage.', {
-    atk: 9, hitsPerSec: 0.45, energyPerHit: 1.6, // lead v0.1.11: was 6 / 0.25 (fights ran to time-up)
+    atk: 11, hitsPerSec: 0.5, energyPerHit: 1.2, // lead v0.1.12: was 6 / 0.25 / 3 energy and 34 HP (fights ran to time-up)
   }),
   p('bander', 'Rubber-band shooter', 'Tool', 34, 0.3, 88, 3, 0xe0604a,
     'Shoots rubber bands from range. Hits before they reach you, but drinks energy and is flimsy.', {

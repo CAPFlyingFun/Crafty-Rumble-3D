@@ -89,7 +89,7 @@ export const WEAPONS: Partial<Record<PartId, WeaponSpec>> = {
   saw: { kind: "melee", reach: 0.45, preferredRange: 0, pierce: 0.3, digs: true, spin: { axis: "z", sign: -1 }, fx: "metal", role: "Cutter" },
   // ── v0.1.11 household weapons ──
   pencil: { kind: "melee", preferredRange: 0.35, pierce: 0.6, armorPierce: 0.5, fx: "wood", role: "Long reach · armor piercing" },
-  fork: { kind: "melee", preferredRange: 0, perRay: true, pierce: 0.15, fx: "metal", role: "Multi-hit prongs" },
+  fork: { kind: "melee", preferredRange: 0, perRay: true, pierce: 0.4 /* lead v0.1.12: was 0.15 */, fx: "metal", role: "Multi-hit prongs" },
   whisk: {
     kind: "spin", preferredRange: 0, spin: { axis: "x", sign: 1 },
     lightBonus: { mass: 0.45, light: 2, armored: 0.5 }, fx: "metal", role: "Shreds light parts",

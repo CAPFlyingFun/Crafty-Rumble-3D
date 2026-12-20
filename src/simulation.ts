@@ -22,7 +22,7 @@ import { Terrain, seed } from "./terrain";
 // ── env: experimental hills arena (opt-in in Settings; flat arena otherwise) ──
 import { createTerrain } from "./environment/hills";
 // ── end env ──
-import { partCollider, partOutline, collisionDebug } from "./collision";
+import { partCollider, partColliders, partOutline, collisionDebug } from "./collision";
 import {
   afterDefense,
   crashDamage,
@@ -67,6 +67,8 @@ interface Live {
   /** The part's 3D model. Chassis parts sit inside Rover.chassis; wheels sit inside their own `holder`. */
   mesh: T.Group;
   collider: R.Collider;
+  /** lead (v0.1.12): a weapon's other pieces (each toothpick / prong has its own shape). */
+  pieces?: R.Collider[];
   outline: T.LineSegments;
   active: boolean;
   /** Round wheels only (cap, tire): the wheel's own physics body, the hinge joining it to the chassis… */
@@ -162,6 +164,10 @@ const SLIP_SPEED = 0.6,
   TRACTION_ASSIST = 1;
 /** Wheel bodies use this density multiplier (a bit heavier than other parts so the hinge stays stiff). */
 const WHEEL_DENSITY = 10;
+/** lead (v0.1.12): closing speed (m/s) the two machines need for a contact to count as a crash. */
+const CRASH_MIN_CLOSING = 0.35;
+/** lead (v0.1.12): extra ray reach (cells) past a weapon's tip, so touching counts as a hit. */
+const RAY_SLACK = 0.12;
 /** Self-righting: start when tipped more than this angle (radians, ~60°) for longer than RIGHT_DELAY s. */
 const TIP_ANGLE = Math.PI / 3,
   RIGHT_DELAY = 1,
@@ -333,8 +339,10 @@ export class Rover {
         // ── every other part (tracks included): a collision shape on the chassis body ──
         mesh.position.set(at.x, at.y, at.z);
         this.chassis.add(mesh);
-        const col = world.createCollider(
-          partCollider(cell.id, face, at)
+        // lead (v0.1.12): weapons get one collider per piece; the first is the part's main collider
+        const descs = partColliders(cell.id, face, at);
+        const all = descs.map((d) => world.createCollider(
+          d
             .setDensity(p.mass * 4)
             .setFriction(
               wheel(cell.id)
@@ -343,7 +351,8 @@ export class Rover {
             )
             .setRestitution(p.bounce ?? 0.08), // ── parts: springs bounce rammers back
           this.body,
-        );
+        ));
+        const col = all[0];
         const outline = partOutline(cell.id, face, at);
         this.chassis.add(outline);
         this.parts.push({
@@ -352,6 +361,7 @@ export class Rover {
           max,
           mesh,
           collider: col,
+          pieces: all.slice(1),
           outline,
           active: true,
         });
@@ -609,6 +619,8 @@ export class Match {
   reason = "";
   /** Did each machine start the match with at least one weapon? (for the weapon rule) */
   armedAtStart = new Map<Rover, boolean>();
+  /** lead (v0.1.12): whether each machine started with a battery (only those can suffer a power cut). */
+  batteryAtStart = new Map<Rover, boolean>();
   lastHit = 0;
   input: Input = { drive: 0, tool: false, boost: false };
   auto = true;
@@ -675,20 +687,22 @@ export class Match {
     this.enemy = new Rover(this.world, enemy, 4.6, -1, rivalLevels);
     for (const rover of [this.player, this.enemy])
       for (const part of rover.parts)
-        this.owner.set(part.collider.handle, { rover, part });
+        for (const c of [part.collider, ...(part.pieces ?? [])]) this.owner.set(c.handle, { rover, part });
     this.levels.set(this.player, levels);
     this.levels.set(this.enemy, rivalLevels);
     // Crash damage: ask the physics engine to report contacts on every machine part whose force is
     // above the crash threshold (it then skips the gentle ones for us). The colliders themselves are
     // built by Rover; we only switch the reports on here.
-    for (const { part } of this.owner.values()) {
-      part.collider.setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS);
-      part.collider.setContactForceEventThreshold(CRASH_FORCE_THRESHOLD);
-      part.collider.setCollisionGroups(MACHINE_GROUPS);
-    }
+    for (const { part } of this.owner.values())
+      for (const c of [part.collider, ...(part.pieces ?? [])]) {
+        c.setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS);
+        c.setContactForceEventThreshold(CRASH_FORCE_THRESHOLD);
+        c.setCollisionGroups(MACHINE_GROUPS);
+      }
     this.buildBonds(this.player);
     this.armedAtStart.set(this.player, this.weapons(this.player) > 0);
     this.armedAtStart.set(this.enemy, this.weapons(this.enemy) > 0);
+    for (const r of [this.player, this.enemy]) this.batteryAtStart.set(r, r.active.some((x) => isBattery(x.cell.id)));
     this.buildBonds(this.enemy);
     this.scene.add(this.player.root, this.enemy.root);
     this.player.sync();
@@ -726,8 +740,11 @@ export class Match {
     part.active = false;
     part.mesh.removeFromParent();
     part.outline.removeFromParent();
-    this.owner.delete(part.collider.handle);
-    this.world.removeCollider(part.collider, true);
+    for (const c of [part.collider, ...(part.pieces ?? [])]) {
+      this.owner.delete(c.handle);
+      this.world.removeCollider(c, true);
+    }
+    part.pieces = [];
     const b = this.world.createRigidBody(
       R.RigidBodyDesc.dynamic()
         .setTranslation(pos.x, pos.y, pos.z)
@@ -1007,7 +1024,8 @@ export class Match {
         const origin = worldPoint(tool, r.from);
         const hit = this.world.castRay(
           new R.Ray(origin, forward),
-          r.length * CELL,
+          // lead (v0.1.12): + a touch of reach, so tips that meet a rival's shape (now exact, piece by piece) still land
+          (r.length + RAY_SLACK) * CELL,
           true,
           undefined,
           undefined,
@@ -1030,7 +1048,8 @@ export class Match {
                 undefined,
                 undefined,
                 attacker.body,
-                (c: R.Collider) => notMine(c) && c.handle !== skip,
+                // lead v0.1.12: skip EVERY piece of the weapon we hit (its other picks, its base), not just the one
+                (c: R.Collider) => notMine(c) && c.handle !== skip && this.owner.get(c.handle)?.part !== owner.part,
               ),
               behind = past && this.owner.get(past.collider.handle);
             if (
@@ -1218,7 +1237,12 @@ export class Match {
         b = this.owner.get(e.collider2());
       // ignore the ground, debris, and a machine touching itself
       if (!a || !b || a.rover === b.rover) return;
-      found.push({ a, b, force: e.totalForceMagnitude() });
+      // lead (v0.1.12): a weapon is now several colliders (one per toothpick…), so one bump can report
+      // several piece-to-piece contacts. Count each PART pair once, with its strongest push.
+      const f = e.totalForceMagnitude(),
+        same = found.find((x) => (x.a.part === a.part && x.b.part === b.part) || (x.a.part === b.part && x.b.part === a.part));
+      if (same) same.force = Math.max(same.force, f);
+      else found.push({ a, b, force: f });
     });
     for (const { a, b, force } of found) {
       const dmg = crashDamage(force, dt);
@@ -1239,6 +1263,9 @@ export class Match {
         // Head-on (both closing) = both take the full crash, like two cars meeting.
         aRams = va > 0.8 && vb < 0.3,
         bRams = vb > 0.8 && va < 0.3;
+      // lead (v0.1.12): a crash is an IMPACT. Two machines just leaning on each other (thin toothpick
+      // shapes pressing together) push hard without closing in — that's not a crash, the weapons do that work.
+      if (va + vb < CRASH_MIN_CLOSING) continue;
       // the rammer feels less of it; a RAM part hitting first hurts the other side more
       const onA =
           dmg *
@@ -1262,15 +1289,16 @@ export class Match {
   touching(a: Rover, b: Rover) {
     const pairs: [Live, Live][] = [];
     for (const pa of a.active)
-      this.world.contactPairsWith(pa.collider, (other) => {
-        const o = this.owner.get(other.handle);
-        if (!o || o.rover !== b || !o.part.active) return;
-        let real = false;
-        this.world.contactPair(pa.collider, other, (m) => {
-          if (m.numContacts() > 0) real = true;
+      for (const mine of [pa.collider, ...(pa.pieces ?? [])]) // lead v0.1.12: every piece of a weapon
+        this.world.contactPairsWith(mine, (other) => {
+          const o = this.owner.get(other.handle);
+          if (!o || o.rover !== b || !o.part.active) return;
+          let real = false;
+          this.world.contactPair(mine, other, (m) => {
+            if (m.numContacts() > 0) real = true;
+          });
+          if (real && !pairs.some(([x, y]) => x === pa && y === o.part)) pairs.push([pa, o.part]);
         });
-        if (real) pairs.push([pa, o.part]);
-      });
     return pairs;
   }
   /**
@@ -1384,21 +1412,24 @@ export class Match {
           : "Core destroyed";
       return;
     }
-    const pw = this.weapons(p),
-      ew = this.weapons(e),
+    // lead (v0.1.12): a weapon with no battery left can't run, so it no longer counts ("power cut").
+    // Before, a machine whose battery was knocked off sat dead until time-up.
+    const powered = (r: Rover) => !this.batteryAtStart.get(r) || r.active.some((x) => isBattery(x.cell.id)),
+      pw = powered(p) ? this.weapons(p) : 0,
+      ew = powered(e) ? this.weapons(e) : 0,
       lostAll =
         (this.armedAtStart.get(p) && pw === 0) ||
         (this.armedAtStart.get(e) && ew === 0);
     if (lostAll) {
       if (pw === 0 && ew === 0) {
         this.result = "DRAW";
-        this.reason = "Both machines lost their weapons";
+        this.reason = "Both machines lost their weapons or power";
       } else if (pw > 0) {
         this.result = "VICTORY";
-        this.reason = "Rival has no weapons left";
+        this.reason = this.weapons(e) > 0 ? "Rival's battery knocked out" : "Rival has no weapons left";
       } else {
         this.result = "DEFEAT";
-        this.reason = "Your machine has no weapons left";
+        this.reason = this.weapons(p) > 0 ? "Your battery was knocked out" : "Your machine has no weapons left";
       }
       return;
     }

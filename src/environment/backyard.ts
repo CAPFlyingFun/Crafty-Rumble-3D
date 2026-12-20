@@ -45,7 +45,8 @@ import { DENSITY, getQuality, onQuality, swayMaterial, wind } from "./wind";
 export interface Backdrop {
   group: T.Group;
   /** Animate creatures/motes. `focusX` = where the camera is looking (things stay near it). */
-  update(t: number, dt: number, focusX: number): void;
+  /** groundAt (lead v0.1.12): the arena's ground height at x (hills arena); the flat arena is 0. */
+  update(t: number, dt: number, focusX: number, groundAt?: (x: number) => number): void;
 }
 
 /** Where the lawn (and everything on it) stops; beyond it is the sky (src/atmosphere/). */
@@ -523,7 +524,7 @@ function creatures(def: EnvironmentDef, r: () => number) {
 
   return {
     group,
-    update(t: number, dt: number, focusX: number) {
+    update(t: number, dt: number, focusX: number, groundAt?: (x: number) => number) {
       // butterflies: a lazy figure-8 around a home spot that slowly follows the camera
       for (const f of flies) {
         if (!f.g.visible) continue;
@@ -542,7 +543,8 @@ function creatures(def: EnvironmentDef, r: () => number) {
         b.x += b.dir * dt * 0.22;
         if (Math.abs(b.x - focusX) > 14) b.dir = Math.sign(focusX - b.x);
         else if (Math.sin(t * 0.13 + b.ph) > 0.995) b.dir *= -1;
-        b.g.position.set(b.x, 0.01, b.z + Math.sin(t * 0.7 + b.ph) * 0.04);
+        // lead (v0.1.12): walk ON the ground — on the hills arena it used to stay at 0 and vanish inside hills
+        b.g.position.set(b.x, (groundAt?.(b.x) ?? 0) + 0.01, b.z + Math.sin(t * 0.7 + b.ph) * 0.04);
         b.g.rotation.y = b.dir > 0 ? 0 : Math.PI;
         b.g.rotation.z = Math.sin(t * 14 + b.ph) * 0.04;
       }

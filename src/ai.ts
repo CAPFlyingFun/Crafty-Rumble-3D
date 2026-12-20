@@ -32,6 +32,10 @@ import { maxReach, preferredRange } from "./weapons/defs";
 /* ───────────── AI numbers (tune here) ───────────── */
 /** Tool rays only reach a little past the machine's nose: turn the tool on when the gap is below this (m). */
 const TOOL_ON_GAP = 0.45;
+/** lead (v0.1.12): seconds stuck (not moving, not hurting the rival) before backing off to try again. */
+const STUCK_TIME = 5;
+/** …and how far (m) counts as "moving". */
+const STUCK_MOVE = 0.15;
 /** Gap (m) at or below which we count as "in contact" even if the physics hasn't reported a touch. */
 const CONTACT_GAP = 0.08;
 /** In FIGHT, if the gap opens wider than this for a moment (they backed off / we bounced), charge again. */
@@ -156,6 +160,10 @@ export interface Brain {
   feintGap: number;
   /** True right after a feint: the next charge boosts from further away. */
   feinted: boolean;
+  /** lead (v0.1.12): seconds without moving AND without hurting the rival (wedged / stuck), and the spot + rival HP it's measured from. */
+  stuck: number;
+  stuckX: number;
+  stuckHP: number;
 }
 
 /** Each machine's brain. A WeakMap lets a brain disappear on its own when its machine is gone. */
@@ -200,6 +208,9 @@ export function brainOf(rover: Rover): Brain {
       style: styleOf(rover),
       feintGap: -1,
       feinted: false,
+      stuck: 0,
+      stuckX: rover.x,
+      stuckHP: 1,
     };
     brains.set(rover, b);
   }
@@ -312,6 +323,20 @@ export function think(
     };
   }
   // ── end weapons ──
+  // ── lead (v0.1.12): STUCK? (Joshua: "it needs to automatically back up if it can't progress forward after 5s
+  // and try again"). Not moved and not hurt the rival for STUCK_TIME s → back off for a fresh run-up.
+  if (b.state !== "BACKOFF" && Math.abs(rover.x - b.stuckX) < STUCK_MOVE && other.remaining >= b.stuckHP - 0.002) b.stuck += dt;
+  else {
+    b.stuck = 0;
+    b.stuckX = rover.x;
+    b.stuckHP = other.remaining;
+  }
+  if (b.stuck > STUCK_TIME && wallRoom > WALL_MARGIN) {
+    b.stuck = 0;
+    const out = backOff(b, dir);
+    b.backTo = between(b, 1.2, 2); // a proper run-up
+    return out;
+  }
   switch (b.state) {
     case "CHARGE": {
       // Hit them! Count it as a fight from the moment we touch.

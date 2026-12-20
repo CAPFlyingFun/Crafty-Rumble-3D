@@ -265,6 +265,10 @@ export class Terrain {
   assistHeight(_x: number) {
     return 0;
   }
+  /** lead (v0.1.12): the height of the ground as it is DRAWN at x (for little things walking on it). */
+  surfaceHeight(x: number) {
+    return this.assistHeight(x);
+  }
   /**
    * Called by the Match after every physics step with both machines. The flat arena does nothing
    * here (its rules are the approved ones); the experimental hills arena digs where tools touch.
