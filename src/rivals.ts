@@ -126,6 +126,50 @@ export const RIVALS: RivalDef[] = [
     // A rotary blade on a wood mount, can armor on top and two batteries. The boss of the backyard (for now).
     cells: [c('core', 0, 0), c('stick', -1, 0), c('wood', 1, 0), c('can', 1, 1), c('battery', 0, 1), c('battery', -1, 2), c('motor', -1, 1), c('saw', 2, 0), ...wheels4('tire')],
   },
+  // ── lead (v0.1.11): rivals that use the weapons agent's household weapons ──
+  {
+    id: 'fork-lift', name: 'Fork Lift', style: 'rammer', minTrophies: 120, maxTrophies: 480, color: '#d9dde3',
+    taunt: 'Four points, one of you.',
+    // Fork prongs on a wood frame: four small hits instead of one big one.
+    cells: [c('core', 0, 0), c('stick', -1, 0), c('wood', 1, 0), c('battery', 0, 1), c('motor', -1, 1), c('fork', 2, 0), ...wheels4('cap')],
+  },
+  {
+    id: 'whisk-taker', name: 'Whisk Taker', style: 'berserker', minTrophies: 170, maxTrophies: 560, color: '#f3e6a2',
+    taunt: "Let's beat some eggs... I mean, you.",
+    // A spinning whisk: shreds light parts, struggles against armor.
+    cells: [c('core', 0, 0), c('cardboard', -1, 0), c('wood', 1, 0), c('battery', 0, 1), c('motor', -1, 1), c('whisk', 2, 0), ...wheels4('cap')],
+  },
+  {
+    id: 'staple-sam', name: 'Staple Sam', style: 'cautious', minTrophies: 190, maxTrophies: 640, color: '#c9433a',
+    taunt: "Hold still, I'm filing you.",
+    // A heavy stapler jaw: slow, but every chomp shakes parts loose.
+    cells: [c('core', 0, 0), c('wood', -1, 0), c('wood', 1, 0), c('battery', 0, 1), c('motor', -1, 1), c('stapler', 2, 0), ...wheels4('cap')],
+  },
+  {
+    id: 'sticky-vicky', name: 'Sticky Vicky', style: 'feinter', minTrophies: 260, color: '#7fd3c8',
+    taunt: 'You look a little stuck.',
+    // Tape slows you down while her drill does the work.
+    cells: [c('core', 0, 0), c('stick', -1, 0), c('wood', 1, 0), c('battery', 0, 1), c('motor', -1, 1), c('drill', 2, 0), c('tape', 1, 1), ...wheels4('cap')],
+  },
+  {
+    id: 'flip-side', name: 'Flip Side', style: 'rammer', minTrophies: 270, color: '#8bd17c',
+    taunt: 'Ever seen the world upside down?',
+    // A spring flipper and a ram: launch you, then finish the job.
+    cells: [c('core', 0, 0), c('wood', -1, 0), c('wood', 1, 0), c('battery', 0, 1), c('motor', -1, 1), c('flipper', 2, 0), c('ram', 1, 1), ...wheels4('cap')],
+  },
+  {
+    id: 'band-bandit', name: 'Band Bandit', style: 'cautious', minTrophies: 280, color: '#e7b04a',
+    taunt: 'Snap! Snap! Snap!',
+    // Lobs rubber bands over your front weapon from a distance.
+    cells: [c('core', 0, 0), c('wood', -1, 0), c('can', 1, 0), c('battery', 0, 1), c('motor', -1, 1), c('bander', 1, 1), c('stick', 2, 0), ...wheels4('cap')],
+  },
+  {
+    id: 'hot-spot', name: 'Hot Spot', style: 'saver', minTrophies: 300, color: '#ffae5c',
+    taunt: "It's getting warm in here.",
+    // A magnifier beam that ignores armor, with spare batteries to keep it burning.
+    cells: [c('core', 0, 0), c('wood', -1, 0), c('wood', 1, 0), c('battery', 0, 1), c('battery', -1, 2), c('motor', -1, 1), c('magnifier', 2, 0), ...wheels4('cap')],
+  },
+  // ── end lead ──
 ];
 export const RIVAL_BY_ID = Object.fromEntries(RIVALS.map((r) => [r.id, r])) as Record<string, RivalDef>;
 
@@ -223,11 +267,17 @@ export const POWER_PER_DPS = 15;
  * more, by its defense share) plus 15 × the weapons' damage per second, all at the parts' upgrade levels.
  * The starter machine is about 1,500.
  */
+/**
+ * lead (v0.1.11): how much harder each weapon hits than its raw damage-per-second says (multi-prong hits,
+ * armor piercing, launches, beams). Measured against the starter ram in scripts/ai-probe.ts; without it the
+ * matchmaker thought fork/flipper rivals were weak and fed them to new players.
+ */
+const WEAPON_EDGE: Partial<Record<PartId, number>> = { pencil: 2.5, fork: 4, whisk: 1.7, stapler: 2, flipper: 10, bander: 1.8, magnifier: 1.6 };
 export function machinePower(cells: Cell[], levels: Partial<Record<PartId, number>> = {}) {
   let p = 0;
   for (const c of cells) {
     const st = partStats(c.id, levels[c.id] || 1);
-    p += st.hp * (1 + st.defense) + st.dps * POWER_PER_DPS;
+    p += st.hp * (1 + st.defense) + st.dps * POWER_PER_DPS * (WEAPON_EDGE[c.id] ?? 1);
   }
   return Math.round(p);
 }
