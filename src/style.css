@@ -510,7 +510,7 @@ body.dragging-part{cursor:grabbing}
 .modal{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:rgba(14,22,40,.97)!important}
 
 /* --- first-time guide tips (v0.1.11) --- */
-.coach{position:fixed;z-index:70;width:min(290px,70vw);padding:10px 12px;border-radius:16px;
+.coach{position:fixed;z-index:70;width:min(290px,60vw);padding:10px 12px;border-radius:16px;
   background:rgba(14,22,40,.95);border:1px solid rgba(255,196,138,.7);box-shadow:0 10px 30px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.2);
   animation:coachIn .25s ease-out both}
 .coach small{display:block;font-size:10px;font-weight:900;letter-spacing:.5px;color:var(--accent);text-transform:uppercase}

@@ -152,3 +152,5 @@
 .new-part b{font-size:12px}.new-part small{font-size:10px;color:var(--muted);font-weight:700}
 @media (prefers-reduced-motion: reduce){.pop-row,.loot{animation:none!important}}
 .plate .power-tag{font-size:11px;opacity:.9}.plate .power-tag .fist{width:11px;height:11px}
+/* lead (v0.1.11): on phones the plates are tight — power is on the VS card and results, so the plate keeps the rival's name */
+@media (max-width:950px){.plate .power-tag{display:none}}

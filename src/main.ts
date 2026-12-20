@@ -364,7 +364,7 @@ const GUIDE:{page:Page;target:string;title:string;body:string}[]=[
  {page:'arena',target:'.pad.left,.ai-pill',title:'Fight!',body:'Hold ◀ ▶ to drive and TOOL to attack, or turn AUTO on and let the AI drive. Break the rival\'s core or weapons to win.'},
 ];
 function coach(){document.querySelector('.coach')?.remove();const i=save.guide??0,g=GUIDE[i];if(!g||g.page!==page||settings)return;
- if(page==='arena'&&(match?.result||intro))return;
+ if(page==='arena'&&(match?.result||match?.paused||intro))return; // lead: never over the pause card or results
  const target=document.querySelector(g.target);const el=document.createElement('div');el.className='coach';el.setAttribute('role','dialog');
  el.innerHTML=`<small>Tip ${i+1} of ${GUIDE.length}</small><b>${g.title}</b><p>${g.body}</p><div class="row-gap"><button class="btn dark small" data-guide="skip">Skip tips</button><button class="btn green small" data-guide="next">${i===GUIDE.length-1?'Got it!':'Next'}</button></div>`;
  document.body.append(el);
@@ -376,7 +376,7 @@ function coach(){document.querySelector('.coach')?.remove();const i=save.guide??
   else y=r.top-ch-12>=8?r.top-ch-12:Math.min(H-ch-8,r.bottom+12);
   target!.classList.add('coach-target')}
  // battle: sit under the match clock instead, so the tip never covers your machine at the start line
- if(page==='arena'){const tm=$('time')?.getBoundingClientRect();x=W/2-cw/2;y=(tm?.bottom??60)+44}
+ if(page==='arena'){x=W/2-cw/2;y=H-ch-10} // lead: bottom-centre, between the drive pads and TOOL, never on the machines
  el.style.left=x+'px';el.style.top=y+'px'}
 function guideStep(next:number){save.guide=next;persist();document.querySelector('.coach-target')?.classList.remove('coach-target');coach()}
 document.addEventListener('click',e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-guide]');if(!b)return;
@@ -561,7 +561,7 @@ function introCard(side:'you'|'rival'){const you=side==='you',m=match!;
  const name=you?'Your machine':rival?.rival.name||'Rival bot',col=you?'':rival?.rival.color||'';
  const power=you?machinePower(blueprint(),save.levels):rival?.power??machinePower(m.enemy.parts.map(p=>p.cell),{});
  const style=!you&&rival?`<small class="intro-style">${text(rival.style.label)}</small>`:'';
- return `<div class="intro-card ${side}"><div class="avatar ${you?'':'rival-av'}" ${col?`style="background:${col}"`:''}>${you?'YOU':'BOT'}</div><div><b>${text(name)}</b>${style}<span class="power">⚡ POWER <em>${fmt(power)}</em></span></div></div>`}
+ return `<div class="intro-card ${side}"><div class="avatar ${you?'':'rival-av'}" ${col?`style="background:${col}"`:''}>${you?'YOU':rival?text(rival.rival.name.slice(0,3).toUpperCase()):'BOT'}</div><div><b>${text(name)}</b>${style}<span class="power">⚡ POWER <em>${fmt(power)}</em></span></div></div>`}
 // lead (v0.1.11): today's weather for this battle, from the sky agent's Atmosphere
 function weatherChip(){const p=view?.atmosphere?.weather.preset;return p?`<div class="intro-weather">${p.icon} ${text(p.label)}</div>`:''}
 function updateIntro(now:number,dt:number){if(!intro||!match)return;if(match.paused){intro.start+=dt*1000;return}
