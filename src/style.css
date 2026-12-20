@@ -353,3 +353,55 @@ body.dragging-part{cursor:grabbing}
 .btn.road .bar{background:#0c142433}
 .btn.road .bar i{background:#c2560a}
 .btn.orange svg,.btn.purple svg{color:var(--accent-ink);stroke:var(--accent-ink)}
+
+/* ============ v0.1.10 Liquid Glass (iOS-style) ============
+   Panels are frosted glass: you see a soft blur of the 3D scene behind them, with a bright top edge
+   like light on glass. Buttons are tinted glass capsules (green = go, pale orange = tabs/accent,
+   clear = secondary) with a gloss on top and a shine that sweeps across when pressed.
+   The glass keeps a midnight tint so text always stays readable over busy scenes. */
+:root{
+  --glass:rgba(18,28,50,.55); --glass-strong:rgba(12,20,38,.74);
+  --glass-edge:rgba(255,255,255,.16);
+  --glass-hi:inset 0 1px 0 rgba(255,255,255,.26),inset 0 -1px 0 rgba(255,255,255,.05),0 8px 22px rgba(0,0,0,.28);
+  --blur:blur(16px) saturate(170%);
+}
+/* frosted panels */
+.card,.pill,.tile,.player,.statbar,.icon-btn,.seg,.plate,.timer,.chip,.ai-pill,.reward,.slot,.part,.cmd,
+.shop-card,.ghost-panel,.toast,.pause-card,.modal,.road-row,.home-notice,.sidebar,.commander-card{
+  background:var(--glass)!important;border:1px solid var(--glass-edge)!important;box-shadow:var(--glass-hi)!important;
+  -webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+.sidebar,.modal,.ghost-panel,.pause-card{background:var(--glass-strong)!important}
+.part.active,.cmd.on{border-color:rgba(255,196,138,.85)!important;box-shadow:var(--glass-hi),0 0 0 2px rgba(255,196,138,.35)!important}
+.card,.part,.cmd,.slot,.shop-card{border-radius:16px}
+.pill,.chip,.ai-pill{border-radius:999px}
+.icon-btn{border-radius:14px}
+.plate{border-radius:18px}.timer{border-radius:14px}
+.results{background:rgba(8,14,28,.55)}
+.garage .build{border-radius:20px}
+
+/* glass buttons */
+.btn{position:relative;isolation:isolate;overflow:hidden;border-radius:18px;border:1px solid rgba(255,255,255,.32);
+  -webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+.btn.small{border-radius:14px}
+.btn::before{content:'';position:absolute;left:1px;right:1px;top:1px;height:52%;border-radius:inherit;z-index:-1;pointer-events:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.42),rgba(255,255,255,0))}
+.btn::after{content:'';position:absolute;top:0;bottom:0;left:-60%;width:45%;z-index:-1;pointer-events:none;
+  background:linear-gradient(100deg,transparent,rgba(255,255,255,.55),transparent)}
+.btn:active:not(:disabled)::after{animation:glassShine .45s ease-out}
+@keyframes glassShine{to{left:125%}}
+.btn.green,.btn.yellow{background:linear-gradient(180deg,rgba(118,234,98,.93),rgba(54,184,44,.9));box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 8px 18px rgba(30,120,20,.35);color:var(--go-ink)}
+.btn.orange,.btn.purple,.btn.yellow.shop-link{background:linear-gradient(180deg,rgba(255,218,178,.92),rgba(255,186,122,.86));box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 8px 18px rgba(160,90,30,.3);color:var(--accent-ink)}
+.btn.dark{background:linear-gradient(180deg,rgba(255,255,255,.78),rgba(222,234,252,.62));box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 6px 16px rgba(0,0,0,.25);color:var(--paper-ink)}
+.btn.red{background:linear-gradient(180deg,rgba(250,110,96,.92),rgba(222,62,52,.9));box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 18px rgba(150,30,20,.35)}
+.seg button.active,.tabs2 button.on,.cats button.on{background:linear-gradient(180deg,rgba(255,218,178,.95),rgba(255,186,122,.9));box-shadow:inset 0 1px 0 rgba(255,255,255,.7);color:var(--accent-ink)}
+
+/* glass battle controls: round tinted glass bubbles over the arena */
+.pad.left button,.boost,.tool,.ability{position:relative;isolation:isolate;overflow:hidden;
+  -webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);border:1px solid rgba(255,255,255,.35)}
+.pad.left button::before,.boost::before,.tool::before,.ability::before{content:'';position:absolute;left:8%;right:8%;top:3%;height:48%;border-radius:50%;z-index:-1;pointer-events:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.45),rgba(255,255,255,0))}
+.pad.left button{background:rgba(18,28,50,.5)!important;box-shadow:var(--glass-hi)!important}
+.boost{background:rgba(60,130,245,.72);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 18px rgba(20,60,150,.35)}
+.tool{background:rgba(232,72,60,.76);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 18px rgba(150,30,20,.35)}
+.ability{background:rgba(110,80,225,.72);border:2px solid rgba(255,204,51,.85);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 18px rgba(60,30,150,.35)}
+@media (prefers-reduced-motion: reduce){.btn:active:not(:disabled)::after{animation:none}}
