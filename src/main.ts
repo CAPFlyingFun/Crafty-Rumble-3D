@@ -319,6 +319,7 @@ let sizePicker=false;
 let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.21',['Resize parts in the Workshop: Size tool, 0.5× to 2× (bigger = heavier and sturdier; big wheels climb ridges)','Toothpick ram: 1 pick per level, 5 ATK each, up to 10 picks','Toothpicks scratch the dirt, and every pick has a collision outline','Ant-farm ground: soil fills the screen when the camera pulls back','Walking bugs no longer jitter in place']],
  ['v0.1.20',['Fixed: "New version available" no longer shows when you already have the newest version']],
  ['v0.1.19',['Parts show real damage: toothpicks fray shorter, sugar crumbles, cans dent and get holes, wood cracks, rubber tears, forks bend, glass shatters','Splinters, crumbs and broken chunks fly off, then fade','Joints between parts are as strong as the weaker material; hurt parts hold on less']],
  ['v0.1.18',['Real materials: every part has its real weight and strength','Weapons only hurt what they really touch','Soft tools wear on hard ones: toothpicks fray on a steel drill','No more damage passing through a weapon into the part behind']],
