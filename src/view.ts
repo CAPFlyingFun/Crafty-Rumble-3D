@@ -1,8 +1,11 @@
 import * as T from 'three';
 import { type Cell, CELL, cellScale } from './catalog';
-import { createPart, lookKey, rotQuat } from './parts';
+import { createPart, lookKey, rotQuat, cellSeat } from './parts';
 import { tickPartAnimations } from './partkit'; // ── parts ──
 import { type Match } from './simulation';
+import { isCockpit } from './catalog';
+import { Director, seatFor, shotFor, type CamView, type Shot } from './cameraRig'; // v0.1.25 cameras
+import { stabilize } from './cameraRig';
 import { seed } from './terrain';
 import { getQuality, onQualityChange, type QualityPreset } from './perf';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -25,6 +28,36 @@ export class View {
   renderer: T.WebGLRenderer;
   scene = new T.Scene();
   camera = new T.OrthographicCamera(-5, 5, 3, -3, 0.1, 100);
+  // ── v0.1.25 cameras: chase / first person / Workshop "Sit in cockpit" use a perspective camera.
+  // The orthographic `camera` above is still worked out every frame (the side view, the sky's rain box and
+  // the Workshop editor's picking use it); `active` is the one actually drawn.
+  pcam = new T.PerspectiveCamera(60, 1, 0.05, 140);
+  active: T.Camera = this.camera;
+  /** The player's chosen view (main.ts sets it from Settings / the camera button). */
+  camView: CamView = 'side';
+  /** First person: level horizon + smoothed bounce. */
+  fpvStable = false;
+  /** Camera shake multiplier (Settings slider: 60% = 1, the normal amount). */
+  shakeAmount = 1;
+  /** The shot being drawn right now (the director changes it by itself). */
+  shot: Shot = 'side';
+  director = new Director();
+  /** Workshop: looking out of the cockpit ("Sit in cockpit"); main.ts sets the cockpit cell + look offset. */
+  sitting = false;
+  sitCell: Cell | null = null;
+  sitLook = { yaw: 0, pitch: 0 };
+  private chaseAt = new T.Vector3();
+  private chaseLook = new T.Vector3();
+  private chaseReady = false;
+  private orthoHalf = 2.6;
+  private stablePitch = 0;
+  private lastGap = 0;
+  private tmpV = new T.Vector3();
+  private tmpV2 = new T.Vector3();
+  private tmpQ = new T.Quaternion();
+  private tmpE = new T.Euler(0, 0, 0, 'YXZ');
+  private sitMat = new T.Matrix4();
+  private lookQ = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), -Math.PI / 2); // camera −z → part +x
   workshop = new T.Group();
   stand = new T.Group();
   workFocus = new T.Vector3(0, 0.28, 0);
@@ -287,9 +320,77 @@ export class View {
       this.scene.add(match.scene);
       this.camX = (match.player.x + match.enemy.x) / 2;
       this.camSize = 2.6;
+      this.orthoHalf = 2.6;
+      this.director.reset(); // v0.1.25
+      this.chaseReady = false;
+      this.lastGap = Math.abs(match.player.x - match.enemy.x);
       this.atmosphere.startBattle(); // ── sky: each battle gets its own weather ──
       this.setMode('arena');
     } else this.setMode('workshop');
+  }
+  // ── v0.1.25 cameras ──
+  /** The shot for this frame: the player's view, or the director's pick. */
+  private pickShot(dt: number, gap: number): Shot {
+    const m = this.match!;
+    const cockpit = m.player.parts.find((q) => isCockpit(q.cell.id));
+    const alive = !!cockpit?.active;
+    const closing = dt > 0 ? (this.lastGap - gap) / dt : 0;
+    this.lastGap = gap;
+    if (this.camView !== 'director') return shotFor(this.camView, alive);
+    return this.director.update(dt, {
+      gap,
+      closing,
+      events: m.fx.map((e) => ({ kind: e.kind, power: e.power })),
+      over: !!m.result,
+      fpvOk: alive,
+    });
+  }
+  /** Perspective camera settings (only touches the projection when something changed). */
+  private setPersp(fov: number, aspect: number, near: number) {
+    const c = this.pcam;
+    if (c.fov !== fov || Math.abs(c.aspect - aspect) > 1e-4 || c.near !== near) {
+      c.fov = fov;
+      c.aspect = aspect;
+      c.near = near;
+      c.updateProjectionMatrix();
+    }
+  }
+  /**
+   * Chase: low behind your machine, a little to the side, looking ahead past it (smoothed over bumps).
+   * First person: at your cockpit's SEAT, using the cockpit part's live world transform — so it moves,
+   * tilts, bounces and flips with the cockpit, and follows its size (and rotation once parts can rotate).
+   * Nothing is hidden: the cockpit's own walls/windshield and the parts around it are what you see past.
+   */
+  private placeClose(dt: number, aspect: number) {
+    const m = this.match!, me = m.player, p = me.body.translation(), f = me.facing || 1;
+    if (this.shot === 'chase') {
+      const k = this.chaseReady ? Math.min(1, dt * 5) : 1;
+      this.chaseAt.lerp(this.tmpV.set(p.x - f * 3.3, p.y + 1.25, p.z + 1.5), k);
+      this.chaseLook.lerp(this.tmpV2.set(p.x + f * 2.6, p.y + 0.3, p.z * 0.5), k);
+      this.chaseReady = true;
+      this.pcam.position.copy(this.chaseAt);
+      this.pcam.up.set(0, 1, 0);
+      this.pcam.lookAt(this.chaseLook);
+      this.setPersp(60, aspect, 0.05);
+      this.active = this.pcam;
+      return;
+    }
+    const cockpit = me.parts.find((q) => isCockpit(q.cell.id));
+    if (!cockpit) return;
+    const seat = seatFor(cockpit.cell.id), mesh = cockpit.mesh;
+    mesh.updateWorldMatrix(true, false);
+    this.pcam.position.copy(mesh.localToWorld(this.tmpV.set(seat.at[0], seat.at[1], seat.at[2])));
+    mesh.getWorldQuaternion(this.tmpQ);
+    if (this.fpvStable) {
+      const fw = this.tmpV2.set(1, 0, 0).applyQuaternion(this.tmpQ);
+      const [yaw, pitch] = stabilize(fw.x, fw.y, fw.z, this.stablePitch, dt);
+      this.stablePitch = pitch;
+      this.tmpE.set(pitch, yaw - Math.PI / 2, 0, 'YXZ');
+      this.pcam.quaternion.setFromEuler(this.tmpE);
+    } else this.pcam.quaternion.copy(this.tmpQ).multiply(this.lookQ);
+    this.setPersp(seat.fov, aspect, 0.01); // tiny near plane: the inside of the cockpit draws right up close
+    this.chaseReady = false;
+    this.active = this.pcam;
   }
   render(now: number) {
     const dt = Math.min(0.06, (now - this.lastTick) / 1000);
@@ -316,6 +417,7 @@ export class View {
     if (this.mode === 'home') this.diorama?.update(this.clock, dt, 0);
     // ── end env ──
     let half: number;
+    this.active = this.camera; // v0.1.25: the branches below may switch to the perspective camera
     let shiftX = 0,
       shiftY = 0; // ui: frustum shift (world units) that moves the machine to the middle of the free area
     if (this.mode !== 'arena') {
@@ -336,6 +438,22 @@ export class View {
         this.workFocus.z + Math.sin(this.yaw) * Math.cos(this.pitch) * r,
       );
       this.camera.lookAt(this.workFocus);
+      // ── v0.1.25 Workshop "Sit in cockpit": look out from the cockpit seat of the current blueprint ──
+      this.active = this.camera;
+      if (this.sitting && this.sitCell && this.mode === 'workshop') {
+        // cellSeat (parts.ts): the seat in machine space, already following the cell's size and rotation
+        const c = this.sitCell, seat = cellSeat(c, 1) ?? { pos: this.tmpV2.set(c.x * CELL, (c.y + 0.1) * CELL, c.z * CELL), forward: new T.Vector3(1, 0, 0), up: new T.Vector3(0, 1, 0), fov: 75 };
+        this.workshop.updateMatrixWorld(true);
+        this.pcam.position.copy(this.workshop.localToWorld(this.tmpV.copy(seat.pos)));
+        // face the seat's forward with its up, then turn by the player's look-around drag
+        this.sitMat.lookAt(this.tmpV.set(0, 0, 0), this.tmpV2.copy(seat.forward), seat.up); // (camera's −z → forward)
+        this.pcam.quaternion.setFromRotationMatrix(this.sitMat);
+        this.tmpE.set(this.sitLook.pitch, this.sitLook.yaw, 0, 'YXZ');
+        this.pcam.quaternion.multiply(this.tmpQ.setFromEuler(this.tmpE));
+        const fov = seat.fov;
+        this.setPersp(fov, aspect, 0.01);
+        this.active = this.pcam;
+      }
       this.sun.position.set(-6, 10, 7);
       this.sun.target.position.set(0, 0, 0);
     } else if (this.match) {
@@ -348,12 +466,19 @@ export class View {
       // (half-height), so the bottom buttons don't cover the machines when they're nose to nose.
       const size = Math.max(2.0, (Math.abs(p.x - e.x) + 5.2) / (2 * aspect));
       this.camSize += (size - this.camSize) * Math.min(1, dt * 2.8);
-      half = this.camSize;
+      // ── v0.1.25: which shot? (the director reads this frame's battle notes BEFORE the effects use them up)
+      this.shot = this.pickShot(dt, Math.abs(p.x - e.x));
+      const goal = this.shot === 'arena' ? Math.max(3.6, this.camSize * 1.55) : this.shot === 'ko' ? 1.7 : this.camSize;
+      this.orthoHalf += (goal - this.orthoHalf) * Math.min(1, dt * 4);
+      half = this.orthoHalf;
       // Look a bit BELOW the machines so they sit slightly above the middle of the screen
       // (the drive / tool buttons sit along the bottom edge in landscape).
       let y = Math.max(0.8, (p.y + e.y) * 0.5);
+      if (this.shot === 'arena') y += 0.8; // a touch more sky and backyard in the wide shot
       this.camera.position.set(this.camX, y + 3.0, 12);
       this.camera.lookAt(this.camX, y - 0.5, 0);
+      this.active = this.camera;
+      if (this.shot === 'chase' || this.shot === 'fpv') this.placeClose(dt, aspect);
       // ── sky: the sun comes from where the weather puts it (lower and warmer at golden hour) ──
       this.atmosphere.sunOffset(this.sunOffset);
       this.sun.position.set(this.camX + this.sunOffset.x, this.sunOffset.y, this.sunOffset.z);
@@ -371,9 +496,27 @@ export class View {
       // (fx quality is set from the preset in setQuality(), ui)
       if (this.match) playFx(this.match.fx); // lead v0.1.15: the same notes make the sounds (before the sparks empty the list)
       this.wear.update(dt, this.match); // v0.1.19: material wear looks (reads hp, never touches physics)
-      this.fx.update(dt, this.match, this.renderer.getDrawingBufferSize(this.bufSize).y / (2 * half));
-      this.camera.position.x += this.fx.offset.x;
-      this.camera.position.y += this.fx.offset.y;
+      const bufH = this.renderer.getDrawingBufferSize(this.bufSize).y;
+      let pxPerUnit = bufH / (2 * half);
+      if (this.active === this.pcam && this.match) {
+        // perspective: particle size at the distance of the fight
+        const p = this.match.player.body.translation(), e = this.match.enemy.body.translation();
+        const d = Math.max(0.6, this.pcam.position.distanceTo(this.tmpV.set((p.x + e.x) / 2, (p.y + e.y) / 2, 0)));
+        pxPerUnit = bufH / (2 * d * Math.tan((this.pcam.fov * Math.PI) / 360));
+      }
+      this.fx.update(dt, this.match, pxPerUnit);
+      // v0.1.25: shake follows the Settings slider. Side/arena: the camera slides; chase: it jolts;
+      // first person: the view jerks (a small turn), which reads as the cockpit being hit.
+      const sx = this.fx.offset.x * this.shakeAmount, sy = this.fx.offset.y * this.shakeAmount;
+      if (this.active === this.pcam) {
+        if (this.shot === 'fpv') {
+          this.tmpE.set(sy * 2.2, sx * 2.2, 0, 'YXZ');
+          this.pcam.quaternion.multiply(this.tmpQ.setFromEuler(this.tmpE));
+        } else this.pcam.position.add(this.tmpV.set(sx * 1.4, sy * 1.4, 0));
+      } else {
+        this.camera.position.x += sx;
+        this.camera.position.y += sy;
+      }
     }
     // ── end weapons ──
     this.camera.left = -half * aspect + shiftX;
@@ -400,7 +543,7 @@ export class View {
     this.shadowDirty = false;
     // ── end ui ──
     tickPartAnimations(now); // ── parts: motor gears, wind-up keys, battery LEDs ──
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.active);
     this.frame++;
   }
 }
