@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { type Cell, CELL } from './catalog';
+import { type Cell, CELL, cellScale } from './catalog';
 import { createPart, lookKey } from './parts';
 import { tickPartAnimations } from './partkit'; // ── parts ──
 import { type Match } from './simulation';
@@ -211,6 +211,7 @@ export class View {
     for (const c of cells) {
       const p = createPart(c.id);
       p.position.set(c.x * CELL, c.y * CELL, c.z * CELL);
+      p.scale.setScalar(cellScale(c)); // v0.1.21: resized parts show at their size
       parts.add(p);
     }
     // The display machine never moves, so its ~7 meshes per part are merged into ONE mesh per material

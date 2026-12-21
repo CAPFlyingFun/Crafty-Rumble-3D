@@ -46,6 +46,9 @@ function hullPoints(id:PartId,level?:number):Float32Array{
 /** Rival machines face the other way (the model is turned 180° around Y), so mirror x and z. */
 function faced(points:Float32Array,face:number){if(face>0)return points;const p=new Float32Array(points);for(let i=0;i<p.length;i+=3){p[i]=-p[i];p[i+2]=-p[i+2]}return p}
 
+/** v0.1.21 resize: grow/shrink a part's points around its own centre (s = 1 → the same points). */
+function sized(points:Float32Array,s:number){if(s===1)return points;const p=new Float32Array(points.length);for(let i=0;i<p.length;i++)p[i]=points[i]*s;return p}
+
 // Rapier cylinders stand upright (axis = Y). Wheels need the axis along Z (sideways), so tip them 90° around X.
 const SIDEWAYS={x:Math.SQRT1_2,y:0,z:0,w:Math.SQRT1_2};
 
@@ -53,11 +56,12 @@ const SIDEWAYS={x:Math.SQRT1_2,y:0,z:0,w:Math.SQRT1_2};
  * The collider for one part, placed at `offset` (the part's spot on the machine, in physics units).
  * Falls back to a cube only if a hull can't be built (shouldn't happen with the current models).
  */
-export function partCollider(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number):R.ColliderDesc{
+export function partCollider(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1):R.ColliderDesc{
  const wheel=WHEELS[id];
- if(wheel)return R.ColliderDesc.cylinder(wheel.halfWidth*CELL,wheel.radius*CELL).setRotation(SIDEWAYS).setTranslation(offset.x,offset.y,offset.z);
- const hull=R.ColliderDesc.convexHull(faced(hullPoints(id,level),face));
- return (hull??R.ColliderDesc.cuboid(CELL*.43,CELL*.43,CELL*.43)).setTranslation(offset.x,offset.y,offset.z);
+ // v0.1.21: a resized wheel is a bigger/smaller disc (radius AND width × s), so it really rolls taller
+ if(wheel)return R.ColliderDesc.cylinder(wheel.halfWidth*CELL*s,wheel.radius*CELL*s).setRotation(SIDEWAYS).setTranslation(offset.x,offset.y,offset.z);
+ const hull=R.ColliderDesc.convexHull(sized(faced(hullPoints(id,level),face),s));
+ return (hull??R.ColliderDesc.cuboid(CELL*.43*s,CELL*.43*s,CELL*.43*s)).setTranslation(offset.x,offset.y,offset.z);
 }
 
 
@@ -101,11 +105,11 @@ const split=(id:PartId,level?:number)=>PRONGED.has(id)&&piecePoints(id,level).le
  * All the colliders for one part (v0.1.12): wheels and most parts get one, weapons one per piece.
  * The first one is the part's main collider.
  */
-export function partColliders(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number):R.ColliderDesc[]{
- if(WHEELS[id]||!split(id,level))return [partCollider(id,face,offset,level)];
+export function partColliders(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1):R.ColliderDesc[]{
+ if(WHEELS[id]||!split(id,level))return [partCollider(id,face,offset,level,s)];
  const out:R.ColliderDesc[]=[];
- for(const pts of piecePoints(id,level)){const h=R.ColliderDesc.convexHull(faced(pts,face));if(h)out.push(h.setTranslation(offset.x,offset.y,offset.z))}
- return out.length?out:[partCollider(id,face,offset,level)];
+ for(const pts of piecePoints(id,level)){const h=R.ColliderDesc.convexHull(sized(faced(pts,face),s));if(h)out.push(h.setTranslation(offset.x,offset.y,offset.z))}
+ return out.length?out:[partCollider(id,face,offset,level,s)];
 }
 
 /** A piece much longer than it is wide (a toothpick, a fork prong). */
@@ -113,7 +117,9 @@ function thin(p:Float32Array){const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];
  for(let i=0;i<p.length;i+=3)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[i+k]);hi[k]=Math.max(hi[k],p[i+k])}
  const d=[0,1,2].map(k=>hi[k]-lo[k]).sort((a,b)=>a-b);return d[2]>d[1]*3}
 /** See-through outline of the same shape, for the debug view. Positioned like the collider. */
-export function partOutline(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number):T.LineSegments{
+export function partOutline(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1):T.LineSegments{
+ const out=outlineAt1(id,face,offset,level);out.scale.setScalar(s);return out}   // v0.1.21: resized parts outline at their size
+function outlineAt1(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number):T.LineSegments{
  const wheel=WHEELS[id];let geo:T.BufferGeometry;
  if(wheel){geo=new T.CylinderGeometry(wheel.radius*CELL,wheel.radius*CELL,wheel.halfWidth*2*CELL,20,1);geo.rotateX(Math.PI/2)}
  else{const hull=(p:Float32Array)=>{const vs:T.Vector3[]=[];for(let i=0;i<p.length;i+=3)vs.push(new T.Vector3(p[i],p[i+1],p[i+2]));return new ConvexGeometry(vs)};

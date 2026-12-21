@@ -13,6 +13,8 @@ import {
   STARTER,
   BASE_ENERGY,
   adjacent,
+  cellScale,
+  scaleHp,
   partStats,
   ramPicks,
   isMotor, // ── parts ──
@@ -266,7 +268,8 @@ export class Rover {
     // lowest wheel rim starts at least 0.1 above the ground (the normal 1.05 is plenty for most builds).
     const lowest = Math.min(
       0,
-      ...cells.map((c) => (c.y - (WHEELS[c.id]?.radius ?? (c.id === "tread_l" ? 0.8 : 0.62))) * CELL),
+      // (v0.1.21: a resized part reaches lower by its scale — a 2× wheel's rim sits twice as far down)
+      ...cells.map((c) => (c.y - (WHEELS[c.id]?.radius ?? (c.id === "tread_l" ? 0.8 : 0.62)) * cellScale(c)) * CELL),
     );
     const spawnY = Math.max(1.05, -lowest + 0.1);
     // ── end parts ──
@@ -281,10 +284,14 @@ export class Rover {
     );
     this.root.add(this.chassis);
     for (const cell of copyCells(cells)) {
-      const p = BY_ID[cell.id],
-        max = p.hp * (1 + 0.22 * ((levels[p.id] || 1) - 1));
+      // v0.1.21 resize: size = this part's scale (1 = normal). A thicker part is sturdier: HP × s².
+      // (Weight needs no extra code: the collider's density stays the same and its volume grows × s³.)
+      const size = cellScale(cell),
+        p = BY_ID[cell.id],
+        max = p.hp * (1 + 0.22 * ((levels[p.id] || 1) - 1)) * scaleHp(size);
       const lvl = levels[p.id] || 1; // v0.1.21: the ram's look and shapes follow its level (1 pick per level)
       const mesh = createPart(cell.id, lvl);
+      mesh.scale.setScalar(size); // v0.1.21: the model grows/shrinks around its own centre
       if (face < 0) mesh.rotation.y = Math.PI; // the rival faces left
       if (face < 0 && wheel(cell.id)) {
         // rival wheels get blue paint instead of red
@@ -318,7 +325,7 @@ export class Rover {
             .setCcdEnabled(true),
         );
         const col = world.createCollider(
-          partCollider(cell.id, face, { x: 0, y: 0, z: 0 })
+          partCollider(cell.id, face, { x: 0, y: 0, z: 0 }, lvl, size)
             .setDensity(p.mass * WHEEL_DENSITY)
             .setFriction(grip) // wheel friction = the wheel's Grip stat
             .setRestitution(p.bounce ?? 0.05), // ── parts: bouncy parts
@@ -334,7 +341,7 @@ export class Rover {
         joint.setContactsEnabled(false); // the wheel and its own chassis never bump each other
         const holder = new T.Group();
         holder.add(mesh);
-        const outline = partOutline(cell.id, face, { x: 0, y: 0, z: 0 });
+        const outline = partOutline(cell.id, face, { x: 0, y: 0, z: 0 }, lvl, size);
         holder.add(outline);
         this.root.add(holder);
         this.parts.push({
@@ -354,7 +361,7 @@ export class Rover {
         mesh.position.set(at.x, at.y, at.z);
         this.chassis.add(mesh);
         // lead (v0.1.12): weapons get one collider per piece; the first is the part's main collider
-        const descs = partColliders(cell.id, face, at, lvl);
+        const descs = partColliders(cell.id, face, at, lvl, size);
         const all = descs.map((d) => world.createCollider(
           d
             .setDensity(p.mass * 4)
@@ -367,7 +374,7 @@ export class Rover {
           this.body,
         ));
         const col = all[0];
-        const outline = partOutline(cell.id, face, at, lvl);
+        const outline = partOutline(cell.id, face, at, lvl, size);
         this.chassis.add(outline);
         this.parts.push({
           cell,
@@ -470,7 +477,9 @@ export class Rover {
       ? (power * TORQUE_PER_POWER * gum) / wheels.length
       : 0;
     for (const w of wheels) {
-      const r = WHEELS[w.cell.id]!.radius * CELL;
+      // a resized wheel rolls on its real (scaled) radius: same motor torque, so a 2× wheel pushes with
+      // half the force at its rim but climbs over bumps twice as tall — real physics, no extra rule
+      const r = WHEELS[w.cell.id]!.radius * CELL * cellScale(w.cell);
       const top =
         stat(w.cell.id, "topSpeed", DEFAULT_TOP_SPEED[w.cell.id] ?? 3) *
         (boost ? BOOST_SPEED : 1) *
@@ -776,7 +785,8 @@ export class Match {
         .setAngularDamping(0.25),
     );
     this.world.createCollider(
-      partCollider(part.cell.id, rover.facing, { x: 0, y: 0, z: 0 })
+      // a broken-off part keeps its real (resized) shape
+      partCollider(part.cell.id, rover.facing, { x: 0, y: 0, z: 0 }, (this.levels.get(rover) || {})[part.cell.id] || 1, cellScale(part.cell))
         .setDensity(0.4)
         .setRestitution(0.2)
         .setCollisionGroups(DEBRIS_GROUPS),

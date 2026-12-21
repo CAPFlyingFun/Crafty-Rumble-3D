@@ -279,7 +279,23 @@ export interface Cell {
   y: number;
   z: number;
   id: PartId;
+  /**
+   * v0.1.21 resize (like Blender's scale): how big this one part is, 0.5× … 2×. Missing = 1×
+   * (old saves and every rival machine). Real physics follows: weight × s³ (it's a volume),
+   * HP × s² (a thicker part is sturdier), and the model and its collision shapes grow by s.
+   */
+  s?: number;
 }
+/** Resize limits for one part (v0.1.21). */
+export const SCALE_MIN = 0.5,
+  SCALE_MAX = 2,
+  SCALE_STEP = 0.25;
+/** A part's size (1 when it was never resized). Clamped, so a hand-edited save can't break physics. */
+export const cellScale = (c: Pick<Cell, 's'>) =>
+  c.s === undefined || !Number.isFinite(c.s) ? 1 : Math.min(SCALE_MAX, Math.max(SCALE_MIN, c.s));
+/** Weight and HP multipliers for a part resized to s. */
+export const scaleMass = (s: number) => s * s * s,
+  scaleHp = (s: number) => s * s;
 export const FIELD = { minX: -4, maxX: 4, minY: -1, maxY: 4, minZ: -1, maxZ: 1 };
 export const CELL = 0.56; // normalized physics units; visual micro-grid nominally 1 cm
 export const STARTER: Cell[] = [
@@ -399,10 +415,11 @@ export function stats(cells: Cell[], levels: Partial<Record<PartId, number>> = {
   const t = cells.reduce(
     (a, c) => {
       const s = partStats(c.id, levels[c.id] || 1),
-        isWheel = wheel(c.id);
+        isWheel = wheel(c.id),
+        size = cellScale(c); // v0.1.21: a resized part weighs s³ and has s² HP
       return {
-        hp: a.hp + s.hp,
-        mass: a.mass + s.mass,
+        hp: a.hp + s.hp * scaleHp(size),
+        mass: a.mass + s.mass * scaleMass(size),
         dps: a.dps + s.dps,
         atk: a.atk + s.atk,
         power: a.power + s.power,

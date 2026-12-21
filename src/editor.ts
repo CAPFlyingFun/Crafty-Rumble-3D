@@ -1,9 +1,10 @@
 import * as T from 'three';
-import { BY_ID, CELL, copyCells, key, validate, type Cell, type PartId } from './catalog';
+import { BY_ID, CELL, cellScale, copyCells, key, SCALE_MAX, SCALE_MIN, SCALE_STEP, validate, type Cell, type PartId } from './catalog';
 import { createPart, WHEELS } from './parts';
 import { BIG_WHEEL } from './household'; // ── parts ──
 
-export type EditorMode = 'place' | 'replace' | 'move' | 'remove' | 'orbit';
+/** v0.1.21: 'resize' = tap a part, then grow/shrink it with the − / + panel (like Blender's S key). */
+export type EditorMode = 'place' | 'replace' | 'move' | 'remove' | 'orbit' | 'resize';
 export type Point = Pick<Cell, 'x' | 'y' | 'z'>;
 export interface Hit {
   cell: Cell;
@@ -38,10 +39,12 @@ const same = (a: Point, b: Point) => key(a) === key(b);
 export function wheelTouch(cells: Cell[], at: Point): string | null {
   const here = cells.find((c) => same(c, at));
   if (!here) return null;
-  const mine = WHEELS[here.id];
+  // v0.1.21: a resized wheel's disc is radius × its scale
+  const sized = (c: Cell) => (WHEELS[c.id] ? { radius: WHEELS[c.id]!.radius * cellScale(c) } : undefined);
+  const mine = sized(here);
   for (const c of cells) {
     if (c === here || c.z !== at.z) continue;
-    const other = WHEELS[c.id],
+    const other = sized(c),
       dx = c.x - at.x,
       dy = c.y - at.y;
     if (mine && other && Math.hypot(dx, dy) < mine.radius + other.radius - 0.01)
@@ -56,6 +59,30 @@ export function wheelTouch(cells: Cell[], at: Point): string | null {
   return null;
 }
 // ── end parts ──
+/**
+ * v0.1.21 Resize: plan changing the part at `at` to size `s` (clamped to 0.5×…2× and snapped to 0.25 steps).
+ * Same rules as building: a wheel grown too big to fit next to its neighbours is refused with the reason.
+ * Returns the new layout (next) or a message why not.
+ */
+export function planResize(
+  cells: Cell[],
+  at: Point,
+  s: number,
+  extra?: (next: Cell[]) => string | null,
+): { next: Cell[] | null; message: string; size: number } {
+  const size = Math.round(Math.min(SCALE_MAX, Math.max(SCALE_MIN, s)) / SCALE_STEP) * SCALE_STEP,
+    here = cells.find((c) => same(c, at));
+  if (!here) return { next: null, message: 'Tap a part to resize it.', size };
+  if (here.id === 'core') return { next: null, message: 'The core stays its normal size.', size: 1 };
+  const next = cells.map((c) => {
+    if (!same(c, at)) return { ...c };
+    const { s: _old, ...rest } = c;
+    return size === 1 ? rest : { ...rest, s: size }; // 1× is stored as "no s" (old saves look the same)
+  });
+  const issue = wheelTouch(next, at) || extra?.(next) || null;
+  if (issue) return { next: null, message: issue, size };
+  return { next, message: `${BY_ID[here.id].name}: ${size}×`, size };
+}
 /**
  * Plan putting `part` at an exact grid spot (used by the ghost: X/Y/Z nudges move `target`).
  *  place   → a new part at target (must be empty)
@@ -89,14 +116,15 @@ export function planAt(
     if (!old) return bad('Move the ghost onto a block to swap it.');
     if (old.id === 'core') return bad('The core must stay in place.');
     if (old.id === part) return { target, part, next: null, message: BY_ID[part].name + ' already installed.', noop: true };
-    next = next.map((c) => (same(c, target) ? { ...c, id: part } : c));
+    next = next.map((c) => (same(c, target) ? { x: c.x, y: c.y, z: c.z, id: part } : c)); // a swapped-in part starts at 1×
   } else {
     if (mode === 'move' && source) {
       if (same(source, target)) return { target, part, next: null, message: 'Nudge the ghost to a new spot.', noop: true };
       next = next.filter((c) => !same(c, source));
     }
     if (next.some((c) => same(c, target))) return bad('This spot is taken.');
-    next.push({ ...target, id: part });
+    // a moved part keeps its size (v0.1.21)
+    next.push({ x: target.x, y: target.y, z: target.z, id: part, ...(mode === 'move' && source?.s !== undefined ? { s: source.s } : {}) });
   }
   const issue = validate(next) || wheelTouch(next, target) || (mode === 'place' || mode === 'move' || mode === 'replace' ? extra?.(next) ?? null : null);
   if (issue) return bad(issue === 'Every part must connect to the core.' ? 'Not touching your machine here.' : issue);
@@ -153,11 +181,12 @@ export function editPlan(
         message: BY_ID[part].name + ' already installed.',
         noop: true,
       };
-    next = next.map((c) => (same(c, hit.cell) ? { ...c, id: part } : c));
+    next = next.map((c) => (same(c, hit.cell) ? { x: c.x, y: c.y, z: c.z, id: part } : c)); // a swapped-in part starts at 1×
   } else {
     if (mode === 'move') next = next.filter((c) => !same(c, source!));
     if (next.some((c) => same(c, dest))) return bad('This cell is occupied.');
-    next.push({ ...dest, id: part });
+    // a moved part keeps its size (v0.1.21)
+    next.push({ x: dest.x, y: dest.y, z: dest.z, id: part, ...(mode === 'move' && source?.s !== undefined ? { s: source.s } : {}) });
   }
   const issue = validate(next) || (mode !== 'remove' ? wheelTouch(next, dest) ?? extra?.(next) ?? null : null);
   if (issue) return bad(issue);
@@ -191,6 +220,8 @@ interface EditorHooks {
   why?: (part: PartId) => string;
   /** lead (v0.1.12): the size class's own rule for a new layout (null = fine). */
   extra?: (next: Cell[]) => string | null;
+  /** v0.1.21 Resize mode: a part was tapped (null = tapped empty space). main.ts shows the − / + panel. */
+  picked?: (cell: Cell | null) => void;
 }
 export class WorkshopEditor {
   /** True while main.ts is dragging a part from the tray; the editor's own hover preview pauses. */
@@ -306,6 +337,10 @@ export class WorkshopEditor {
     this.source = c;
     this.sourceOutline.visible = !!c;
     if (c) this.sourceOutline.position.set(c.x * CELL, c.y * CELL, c.z * CELL);
+  }
+  /** v0.1.21 Resize mode: outline the part being resized (main.ts calls this again after each size change). */
+  highlight(c: Cell | null) {
+    this.setSource(c);
   }
   reset() {
     this.clearPending();
@@ -563,7 +598,7 @@ export class WorkshopEditor {
       d.py = e.clientY;
       return;
     }
-    if (mode === 'orbit' || this.pending) {
+    if (mode === 'orbit' || mode === 'resize' || this.pending) {
       this.hideGhost();
       return;
     }
@@ -597,6 +632,12 @@ export class WorkshopEditor {
           this.hooks.hint('Drop onto a visible face to move the part.');
         }
       }
+      return;
+    }
+    if (mode === 'resize') {
+      // tap a part to pick it for resizing (tapping empty space clears the pick)
+      this.setSource(d.hit?.cell ?? null);
+      this.hooks.picked?.(d.hit?.cell ?? null);
       return;
     }
     if (!d.hit || mode === 'orbit') return;
