@@ -21,6 +21,7 @@ import type { HitMark } from './combat';
 import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,buildCheck,ready,copyCells,rank,stats,reward,fresh,partStats,ramPicks,cellScale,scaleMass,scaleHp,SCALE_MIN,SCALE_MAX,SCALE_STEP} from './catalog';
 import {partLevels} from './parts';
 import {View} from './view';
+import {nextView,VIEW_LABEL,VIEWS,shakeScale,type CamView} from './cameraRig'; // v0.1.25 battle cameras
 import {WorkshopEditor,planResize,type EditorMode} from './editor';
 import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
@@ -163,6 +164,8 @@ const ICON={
  user:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.5-6.5 8-6.5s7 2 8 6.5"/></svg>',
  undo:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>',
  redo:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>',
+ camera:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" aria-hidden="true"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 11l5-3v8l-5-3z"/></svg>',
+ seat:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" aria-hidden="true"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
  rotate:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg>',
  house:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" aria-hidden="true"><path d="M3 11l9-7 9 7M6 9v11h12V9"/></svg>',
  pause:'<svg viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1"/><rect x="14" y="4" width="5" height="16" rx="1"/></svg>',
@@ -358,7 +361,11 @@ function settingsBody(){const pr=getPrefs();
  if(settingsTab==='controls')return `<div class="settings-col wide"><h3>Battle buttons</h3>
   <div class="setting">Button size<small>drive, BOOST and TOOL</small>${seg('buttons',pr.buttons,[['small','Small'],['medium','Medium'],['large','Large']])}</div>
   <div class="setting">Layout<small>${pr.lefty?'drive on the right, TOOL on the left':'drive on the left, TOOL on the right'}</small>${seg('lefty',pr.lefty?'on':'off',[['off','Right-handed'],['on','Left-handed']])}</div>
-  <div class="setting">Vibrate on big hits<small>${canVibrate()?'buzzes when your machine is hit hard':'not supported on this phone (iPhones block it for web games)'}</small>${seg('vibrate',pr.vibrate?'on':'off',[['on','On'],['off','Off']])}</div></div>`;
+  <div class="setting">Vibrate on big hits<small>${canVibrate()?'buzzes when your machine is hit hard':'not supported on this phone (iPhones block it for web games)'}</small>${seg('vibrate',pr.vibrate?'on':'off',[['on','On'],['off','Off']])}</div>
+  <h3>Camera</h3>
+  <div class="setting">Battle camera<small>also the 🎥 button in battle; works with AUTO on or off</small>${seg('camView',pr.camView,VIEWS.map(v=>[v,VIEW_LABEL[v]] as [string,string]))}</div>
+  <div class="setting">First person<small>${pr.fpvStable?'stabilized: level horizon, smooth bounce':'raw: tilts and bounces with your cockpit'}</small>${seg('fpvStable',pr.fpvStable?'on':'off',[['off','Raw'],['on','Stabilized']])}</div>
+  <label class="setting">Camera shake<small>hits, crashes and the K.O. (60 = normal)</small><span class="slider"><input type="range" min="0" max="100" step="5" value="${pr.shake}" data-setting="shake"><em id="shakeVal">${pr.shake}</em></span></label></div>`;
  if(settingsTab==='sound')return `<div class="settings-col wide"><h3>Sound</h3>
   <label class="setting">Sound effects<small>hits, crashes, countdown, K.O.</small><span class="slider"><input type="range" min="0" max="100" step="5" value="${pr.sfx}" data-setting="sfx"><em id="sfxVal">${pr.sfx}</em></span></label>
   <label class="setting">Music<small>calm on menus, drums in battle</small><span class="slider"><input type="range" min="0" max="100" step="5" value="${pr.music}" data-setting="music"><em id="musicVal">${pr.music}</em></span></label>
@@ -421,7 +428,7 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
  </aside>
  <section class="build">
   <div class="scene" id="canvasMount"></div>
-  <div class="view-tools"><button class="icon-btn" data-act="undo" aria-label="Undo" ${undoStack.length?'':'disabled'}>${ICON.undo}</button><button class="icon-btn" data-act="redo" aria-label="Redo" ${redoStack.length?'':'disabled'}>${ICON.redo}</button><button class="icon-btn" data-act="rotate" aria-label="Rotate view">${ICON.rotate}</button><button class="icon-btn" data-act="homeView" aria-label="Reset camera">${ICON.house}</button></div>
+  <div class="view-tools"><button class="icon-btn ${sitting?'on':''}" data-act="sit" aria-label="${sitting?'Stand up':'Sit in cockpit'}" title="${sitting?'Stand up':'Sit in cockpit'}">${ICON.seat}</button><button class="icon-btn" data-act="undo" aria-label="Undo" ${undoStack.length?'':'disabled'}>${ICON.undo}</button><button class="icon-btn" data-act="redo" aria-label="Redo" ${redoStack.length?'':'disabled'}>${ICON.redo}</button><button class="icon-btn" data-act="rotate" aria-label="Rotate view">${ICON.rotate}</button><button class="icon-btn" data-act="homeView" aria-label="Reset camera">${ICON.house}</button></div>
   ${fpsBadge()}
   <div class="bp-tools">${sizeChip()}<button class="btn dark small" data-act="resetBlueprint">Reset</button>${save.build==='Free'?'<button class="btn dark small" data-act="clear">Cockpit only</button>':''}</div>
   <div class="gizmo" id="gizmo" aria-label="View axes: tap X, Y or Z to look along it"></div>
@@ -446,7 +453,7 @@ function plate(side:'you'|'rival'){const you=side==='you',k=you?'p':'e';return `
 function arena(){const auto=driving()==='auto';return `<div class="screen arena">
  <div class="scene" id="canvasMount"></div>
  <div class="hud">${plate('you')}<div class="timer lil" id="time">2:00</div>${plate('rival')}</div>
- <div class="hud-right"><button class="chip ${auto?'on':''}" data-mode="${auto?'manual':'auto'}">AUTO ${auto?'ON':'OFF'}</button><button class="icon-btn" data-act="pause" aria-label="${match?.paused?'Resume':'Pause'}">${match?.paused?ICON.play:ICON.pause}</button></div>
+ <div class="hud-right"><button class="chip cam-chip" data-act="camera" aria-label="Camera: ${VIEW_LABEL[getPrefs().camView]} (tap to change)">${ICON.camera}<span>${VIEW_LABEL[getPrefs().camView]}</span></button><button class="chip ${auto?'on':''}" data-mode="${auto?'manual':'auto'}">AUTO ${auto?'ON':'OFF'}</button><button class="icon-btn" data-act="pause" aria-label="${match?.paused?'Resume':'Pause'}">${match?.paused?ICON.play:ICON.pause}</button></div>
  <div class="dmg-layer" id="dmg"></div>
  ${intro?'<div class="intro" id="intro" role="button" aria-label="Skip intro"></div>':''}
  ${fpsBadge()}
@@ -587,7 +594,13 @@ function setCells(cells:Cell[],record=true){if(record){undoStack.push(copyCells(
  if(sandbox)sandboxCells=cells;else{save.blueprints[save.build]=cells;persist()}view?.setBlueprint(cells);editor?.reset()}
 function undo(){sizeFinish(true);const prev=undoStack.pop();if(!prev)return toast('Nothing to undo');redoStack.push(copyCells(blueprint()));sizeAt=null;setCells(prev,false);render();toast('Undo')}
 function redo(){sizeFinish(true);const next=redoStack.pop();if(!next)return toast('Nothing to redo');undoStack.push(copyCells(blueprint()));sizeAt=null;setCells(next,false);render();toast('Redo')}
-function setEdit(mode:EditorMode){sizeFinish(true);editMode=mode;sizeAt=null;editor?.reset();render()}
+// ── v0.1.25 cameras: phone prefs → the view; Workshop "Sit in cockpit" preview ──
+function applyCamPrefs(){if(!view)return;const pr=getPrefs();view.camView=pr.camView;view.fpvStable=pr.fpvStable;view.shakeAmount=shakeScale(pr.shake)}
+let sitting=false;
+function setSitting(on:boolean){const cockpit=blueprint().find(c=>c.id==='core');if(on&&!cockpit){toast('Add the cockpit first');return}
+ sitting=on;if(view){view.sitting=on;view.sitCell=cockpit??null;view.sitLook.yaw=0;view.sitLook.pitch=0}editor?.reset();if(on)toast('Drag to look around · tap 👁 to stand up');render()}
+function setEdit(mode:EditorMode){if(sitting){sitting=false;if(view)view.sitting=false} // picking a tool stands you up (v0.1.25)
+ sizeFinish(true);editMode=mode;sizeAt=null;editor?.reset();render()}
 
 // ───────────── Actions ─────────────
 function buy(id:PartId){const p=BY_ID[id];if(!p||!available(id)||save.credits<p.price)return;save.credits-=p.price;save.inventory[id]=owned(id)+1;persist();toast(p.name+' purchased');render()}
@@ -652,7 +665,7 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
  if(d.act==='sizeCancel'){sizeClose(false);return} // ✕ puts the old size back
  if(d.act==='undo'){undo();return}
  if(d.act==='redo'){redo();return}
- if(d.page){upCard=null;if(page==='arena')leave(d.page as Page);if(page==='garage')editor?.reset();settings=false;page=d.page as Page;render();return}
+ if(d.page){upCard=null;if(page==='arena')leave(d.page as Page);if(page==='garage'){editor?.reset();setSitting(false)}settings=false;page=d.page as Page;render();return}
  if(d.buy)return buy(d.buy as PartId);
  if(d.upgrade)return upgrade(d.upgrade as PartId);
  if(d.select){selection=d.select as PartId;if(!available(selection))toast(`Unlocks at ${fmt(TROPHY_NEED[BY_ID[selection].unlock]??0)} trophies`);setEdit(save.build==='Fixed'?'replace':'place');return}
@@ -666,7 +679,7 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
  if(d.slot)return switchSlot(+d.slot); // lead v0.1.16
  if(d.delslot)return deleteSlot(+d.delslot);
  if(d.stab){settingsTab=d.stab as typeof settingsTab;saveMode=null;render();return} // lead v0.1.15
- if(d.pref){const v=d.val!;if(d.pref==='buttons')setPref('buttons',v as 'small'|'medium'|'large');else if(d.pref==='lefty')setPref('lefty',v==='on');else if(d.pref==='vibrate'){setPref('vibrate',v==='on');if(v==='on')buzz(40)}render();return}
+ if(d.pref){const v=d.val!;if(d.pref==='buttons')setPref('buttons',v as 'small'|'medium'|'large');else if(d.pref==='lefty')setPref('lefty',v==='on');else if(d.pref==='vibrate'){setPref('vibrate',v==='on');if(v==='on')buzz(40)}else if(d.pref==='camView')setPref('camView',v as CamView);else if(d.pref==='fpvStable')setPref('fpvStable',v==='on');applyCamPrefs();render();return}
  if(d.edit){setEdit(d.edit as EditorMode);return}
  if(d.build){save.build=d.build as Save['build'];undoStack=[];redoStack=[];if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);editMode=save.build==='Fixed'?'replace':'place';editor?.reset();persist();render();return}
  if(d.mode){save.mode.landscape=d.mode as 'auto'|'manual';if(match){match.auto=driving()==='auto';match.input={drive:0,tool:false,boost:false}}held.clear();persist();render();return}
@@ -684,6 +697,8 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
   case'closeUp':upCard=null;render();break;
   case'soon':toast((d.soon||'This')+' coming soon');break;
   case'commander':page='garage';sideTab='commander';render();break;
+  case'camera':{setPref('camView',nextView(getPrefs().camView));applyCamPrefs();render();toast('Camera: '+VIEW_LABEL[getPrefs().camView]);break} // v0.1.25
+  case'sit':setSitting(!sitting);break;
   case'rotate':if(view)view.yaw+=Math.PI/4;editor?.hideGhost();break;
   case'homeView':if(view){view.yaw=.75;view.pitch=.46;view.zoom=1}editor?.hideGhost();break;
   case'resetBlueprint':setCells(copyCells(STARTER));render();break;
@@ -696,7 +711,9 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
   case'pause':if(match&&!match.result){match.paused=!match.paused;match.input={drive:0,tool:false,boost:false};held.clear();render()}break;
  }});
 // lead (v0.1.15): volume sliders apply while you drag (and play a sample tick for effects)
-app.addEventListener('input',e=>{const a=e.target as HTMLInputElement,k=a.dataset.setting;if(k!=='sfx'&&k!=='music')return;
+app.addEventListener('input',e=>{const a=e.target as HTMLInputElement,k=a.dataset.setting;
+ if(k==='shake'){setPref('shake',+a.value);applyCamPrefs();const em=$('shakeVal');if(em)em.textContent=a.value;return} // v0.1.25
+ if(k!=='sfx'&&k!=='music')return;
  const v=+a.value;setPref(k,v);const pr=getPrefs();setVolumes(pr.sfx,pr.music);const em=$(k+'Val');if(em)em.textContent=String(v)});
 app.addEventListener('change',e=>{const a=e.target as HTMLSelectElement,k=a.dataset.setting;if(k==='sfx'){sfx.tap();return}
  if(k==='drive'){save.mode.landscape=a.value as 'auto'|'manual';if(match)match.auto=driving()==='auto'}
@@ -834,7 +851,7 @@ function damageNumbers(){if(!match||!view)return;const layer=$('dmg');if(!layer)
   else dmgBucket[h.who]={sum:h.amount,x:h.x,y:h.y,z:h.z,clash:h.clash,start:match.elapsed}}
  const w=layer.clientWidth,hgt=layer.clientHeight;
  for(const who of ['player','enemy'] as const){const b=dmgBucket[who];if(!b||(match.elapsed-b.start<.25&&!match.result))continue;delete dmgBucket[who];
-  if(b.sum<1)continue;const v=dmgV.set(b.x,b.y+.35,b.z).project(view.camera),el=document.createElement('span');
+  if(b.sum<1)continue;const v=dmgV.set(b.x,b.y+.35,b.z).project(view.active),el=document.createElement('span');
   el.className=`dmg ${who==='player'?'dmg-you':'dmg-rival'}${b.clash?' dmg-clash':''}${b.sum>=10?' dmg-big':''}`;el.textContent=b.clash?`clink -${Math.round(b.sum)}`:`-${Math.round(b.sum)}`;
   el.style.left=`${((v.x+1)/2*w+(Math.random()-.5)*18).toFixed(0)}px`;el.style.top=`${((1-v.y)/2*hgt).toFixed(0)}px`;el.addEventListener('animationend',()=>el.remove(),{once:true});layer.appendChild(el);setTimeout(()=>el.remove(),1200)}}
 const dmgV=new Vector3(); // scratch vector reused for every damage number (ui)
@@ -849,7 +866,8 @@ function loop(now:number){const dt=Math.min(.12,(now-last)/1000);last=now;perfFr
   if(match.result&&!koShown){koShown=true;ko()}
   if(match.result&&!rewarded&&match.finish>=FINISH_SHOW){payout();render()}
   buzzOnHit();damageNumbers();if(now-lastHud>120){hud();boostRing();lastHud=now}}
- if(page==='garage'){easeView(dt);if(view&&canvas.isConnected)view.render(now);drawGizmo()}else if(view&&canvas.isConnected)view.render(now);requestAnimationFrame(loop)}
+ if(page==='garage'){easeView(dt);if(sitting&&view)view.sitCell=blueprint().find(c=>c.id==='core')??null; // v0.1.25 (follows Move / Size)
+  if(view&&canvas.isConnected)view.render(now);drawGizmo()}else if(view&&canvas.isConnected)view.render(now);requestAnimationFrame(loop)}
 // ── lead (v0.1.15): phone prefs on <body>, sound volumes, and audio unlocked by the first tap ──
 applyBodyPrefs();{const pr=getPrefs();setVolumes(pr.sfx,pr.music)}
 document.addEventListener('pointerdown',e=>{unlockAudio();const b=(e.target as HTMLElement).closest('button');if(b&&!b.dataset.hold)sfx.tap()},true);
@@ -860,11 +878,11 @@ async function init(){
  const fontsDone=loading.job('Fonts'),sceneDone=loading.job('3D scene & backyard'),physicsDone=loading.job('Physics'),frameDone=loading.job('First frame');
  Promise.race([document.fonts?.ready??Promise.resolve(),new Promise(r=>setTimeout(r,3000))]).then(fontsDone,fontsDone);
  firstFrame=frameDone;
- try{view=new View(canvas);
-  editor=new WorkshopEditor(canvas,view.camera,view.workshop,{cells:blueprint,mode:()=>editMode,part:()=>selection,fixed:()=>save.build==='Fixed',
+ try{view=new View(canvas);applyCamPrefs(); // v0.1.25
+  editor=new WorkshopEditor(canvas,view.camera,view.workshop,{cells:blueprint,mode:()=>sitting?'orbit':editMode,part:()=>selection,fixed:()=>save.build==='Fixed',
    allowed:(id,quantity)=>available(id)&&(sandbox||owned(id)>=quantity),commit:(cells,msg)=>{setCells(cells);render();toast(msg)},
    hint:msg=>{const el=$('editorHint');if(el)el.textContent=msg},
-   orbit:(dx,dy)=>{viewGoal=null;if(view){view.yaw+=dx*.012;view.pitch=Math.max(-.3,Math.min(1.35,view.pitch+dy*.009))}},
+   orbit:(dx,dy)=>{viewGoal=null;if(!view)return;if(sitting){const L=view.sitLook;L.yaw=Math.max(-1.6,Math.min(1.6,L.yaw-dx*.008));L.pitch=Math.max(-.8,Math.min(.8,L.pitch+dy*.006));return}view.yaw+=dx*.012;view.pitch=Math.max(-.3,Math.min(1.35,view.pitch+dy*.009))},
    pendingChanged:()=>syncGhostPanel(),
    picked:cell=>sizeOpen(cell), // v0.1.21 Size tool (v0.1.23: picking another part keeps the last one's size)
    extra:next=>classIssue(next), // lead v0.1.12: Micro's 10-part budget, build space and banned parts
