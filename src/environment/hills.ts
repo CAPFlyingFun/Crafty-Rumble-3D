@@ -31,7 +31,7 @@
  */
 import * as R from "@dimforge/rapier3d-compat";
 import * as T from "three";
-import { ARENA_HALF, HALF, Terrain, grassMaterial, shuffleInstances, type DiggingMachine } from "../terrain";
+import { ARENA_HALF, HALF, Terrain, deepSoil, grassMaterial, shuffleInstances, type DiggingMachine } from "../terrain";
 import { CELL } from "../catalog";
 import { currentEnvironment } from "./defs";
 import { bladeGeometry } from "./plants";
@@ -195,6 +195,8 @@ export class HillsTerrain extends Terrain {
       new T.MeshStandardMaterial({ color: new T.Color(env.soil.deep).multiplyScalar(0.8), roughness: 1 }),
     );
     this.group.add(bank);
+    // ant farm (v0.1.21): soil carries on below the bottom voxels, so zooming out never shows sky
+    this.group.add(deepSoil(BOTTOM + 0.1, 1.98));
     this.voxels.receiveShadow = true;
     this.voxels.frustumCulled = false;
     this.group.add(this.voxels);

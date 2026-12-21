@@ -9,9 +9,9 @@ assert.equal(validate([...STARTER,{id:'sugar',x:4,y:4,z:1}]),'Every part must co
 assert.equal(resultFor(100,0,.5,.2),'VICTORY');assert.equal(resultFor(0,100,.5,.2),'DEFEAT');assert.equal(resultFor(5,5,.5,.5),'DRAW');assert.equal(resultFor(1,1,.4,.3),'VICTORY');
 assert.equal(rank(100),2);assert.equal(reward('VICTORY').xp,100);
 // v0.1.7 combat rules: stats, defense, crash threshold
-assert.equal(partStats('ram').dps,8);assert.equal(partStats('drill').dps,22);assert.equal(partStats('saw').dps,27);
-assert(Math.abs(partStats('ram',2).atk-4.8)<1e-9,'Upgrades raise tool ATK +20%/LV');assert(Math.abs(partStats('core',2).hp-110*3*1.22)<1e-9,'Upgrades raise HP +22%/LV');
-assert.equal(BY_ID.ram.damage,8,'old per-second damage field still filled in');assert.equal(stats(STARTER).energy,100);
+assert.equal(partStats('ram').dps,10,'v0.1.21: a 1-pick ram = 5 ATK × 2 hits/s');assert.equal(partStats('drill').dps,22);assert.equal(partStats('saw').dps,27);
+assert(Math.abs(partStats('drill',2).atk-partStats('drill').atk*1.2)<1e-9,'Upgrades raise tool ATK +20%/LV');assert.equal(partStats('ram',2).atk,10,'v0.1.21: each ram upgrade adds a 5 ATK toothpick');assert(Math.abs(partStats('core',2).hp-110*3*1.22)<1e-9,'Upgrades raise HP +22%/LV');
+assert.equal(BY_ID.ram.damage,10,'old per-second damage field still filled in');assert.equal(stats(STARTER).energy,100);
 assert.equal(afterDefense('can',10),7);assert.equal(afterDefense('sugar',10),10);
 assert.equal(crashDamage(CRASH_FORCE_THRESHOLD*0.9,STEP),0,'Gentle pushing does no damage');assert(crashDamage(CRASH_FORCE_THRESHOLD*4,STEP)>0,'Hard crashes hurt');
 {const d=new Match(STARTER,{});const core=d.player.core;assert(Math.abs(d.damage(d.player,core,10)-8)<1e-9,'Core blocks 20%');assert(d.hits.length===1);d.dispose()}

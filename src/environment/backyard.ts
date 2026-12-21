@@ -457,14 +457,15 @@ function creatures(def: EnvironmentDef, r: () => number) {
     flies.push({ m, ph: r() * 10, sp: (kind === "dragonfly" ? 0.4 : 0.22) + r() * 0.15, cx: (r() - 0.5) * 12, y: 1.0 + r() * 1.1, z: -3 - r() * 2.5, span: kind === "bee" ? 2.5 : 5 });
   });
   /** Walkers: along the FRONT lip of the dirt (below the wheels on screen, never over the fight). */
-  const walkers: { m: Bug; x: number; dir: number; z: number; ph: number; speed: number }[] = [];
+  const walkers: { m: Bug; x: number; dir: number; z: number; ph: number; speed: number; y: number; pitch: number; turnAt: number }[] = [];
   const walkKinds: BugKind[] = [];
   for (let i = 0; i < def.creatures.ladybugs; i++) walkKinds.push("ladybug");
   if (def.creatures.ladybugs > 1) walkKinds.push("pillbug", "beetle");
   walkKinds.forEach((kind, i) => {
     const m = makeBug(kind, { length: WALK_LEN[kind], seed: i * 5 + 2 });
     group.add(m.root);
-    walkers.push({ m, x: (r() - 0.5) * 20, dir: r() > 0.5 ? 1 : -1, z: 1.78 + r() * 0.12, ph: r() * 6, speed: kind === "beetle" ? 0.16 : kind === "pillbug" ? 0.12 : 0.22 });
+    walkers.push({ m, x: (r() - 0.5) * 20, dir: r() > 0.5 ? 1 : -1, z: 1.78 + r() * 0.12, ph: r() * 6, speed: kind === "beetle" ? 0.16 : kind === "pillbug" ? 0.12 : 0.22,
+      y: NaN, pitch: 0, turnAt: 8 + r() * 20 });
   });
 
   // dust motes / pollen: soft glowing dots that drift with the wind
@@ -523,10 +524,25 @@ function creatures(def: EnvironmentDef, r: () => number) {
       for (const b of walkers) {
         b.x += b.dir * dt * b.speed;
         if (Math.abs(b.x - focusX) > 14) b.dir = Math.sign(focusX - b.x);
-        else if (Math.sin(t * 0.13 + b.ph) > 0.995) b.dir *= -1;
-        // (v0.1.12) walk ON the ground — on the hills arena the lip follows the hills
-        b.m.root.position.set(b.x, groundAt?.(b.x) ?? 0, b.z + Math.sin(t * 0.7 + b.ph) * 0.04);
+        else if (t > b.turnAt) {
+          // v0.1.21 fix: turn around ONCE at a random moment. (The old sine check stayed true for ~1.5 s,
+          // flipping the bug back and forth every frame — that was the "stuck / jumpy" look.)
+          b.dir *= -1;
+          b.turnAt = t + 10 + ((Math.sin(b.ph * 97 + t) + 1) / 2) * 25;
+        }
+        // (v0.1.12) walk ON the ground — on the hills arena the lip follows the hills.
+        // v0.1.21: ease toward the ground height (no snapping when a dig changes it) and tilt with the slope,
+        // so legs don't sink into a hill going up or float going down.
+        const ground = (x: number) => groundAt?.(x) ?? 0,
+          target = ground(b.x),
+          slope = Math.atan2(ground(b.x + 0.12) - ground(b.x - 0.12), 0.24);
+        b.y = Number.isNaN(b.y) ? target : b.y + (target - b.y) * Math.min(1, dt * 12);
+        b.pitch += (slope - b.pitch) * Math.min(1, dt * 8);
+        b.m.root.position.set(b.x, b.y, b.z + Math.sin(t * 0.7 + b.ph) * 0.04);
+        // models face +z: yaw to the walking direction, then pitch nose-up/down along the hill
+        b.m.root.rotation.set(0, 0, 0);
         b.m.root.rotation.y = b.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+        b.m.root.rotateX(-b.pitch * b.dir);
         animateCreature(b.m, dt, b.speed);
       }
       // motes: drift with the wind, bob gently, wrap around the camera's view

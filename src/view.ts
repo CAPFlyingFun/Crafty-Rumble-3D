@@ -1,6 +1,6 @@
 import * as T from 'three';
-import { type Cell, CELL } from './catalog';
-import { createPart } from './parts';
+import { type Cell, CELL, cellScale } from './catalog';
+import { createPart, lookKey } from './parts';
 import { tickPartAnimations } from './partkit'; // ── parts ──
 import { type Match } from './simulation';
 import { seed } from './terrain';
@@ -199,7 +199,8 @@ export class View {
   }
   setBlueprint(cells: Cell[]) {
     // ── ui: skip the rebuild when nothing changed (main.ts calls this on every UI redraw) ──
-    const key = JSON.stringify(cells);
+    // (v0.1.21: the ram's pick count is part of its look, so an upgrade redraws the machine too)
+    const key = JSON.stringify(cells) + "|" + lookKey("ram");
     if (key === this.blueprintKey && this.vehicle.children.length) return;
     this.blueprintKey = key;
     this.shadowDirty = true;
@@ -210,6 +211,7 @@ export class View {
     for (const c of cells) {
       const p = createPart(c.id);
       p.position.set(c.x * CELL, c.y * CELL, c.z * CELL);
+      p.scale.setScalar(cellScale(c)); // v0.1.21: resized parts show at their size
       parts.add(p);
     }
     // The display machine never moves, so its ~7 meshes per part are merged into ONE mesh per material

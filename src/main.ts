@@ -18,9 +18,10 @@ import {TROPHY_NEED,migrateProgress,applyMatch,ensureDaily,openChest,PRACTICE_CO
 import {chestSlots,sheetHTML,resultRows,missionsReady,badge,powerTag,type Sheet} from './progress-ui';
 // ── end ai ──
 import type { HitMark } from './combat';
-import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,ready,copyCells,rank,stats,reward,fresh,partStats} from './catalog';
+import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,ready,copyCells,rank,stats,reward,fresh,partStats,ramPicks,cellScale,scaleMass,scaleHp,SCALE_MIN,SCALE_MAX,SCALE_STEP} from './catalog';
+import {partLevels} from './parts';
 import {View} from './view';
-import {WorkshopEditor,type EditorMode} from './editor';
+import {WorkshopEditor,planResize,type EditorMode} from './editor';
 import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
 // ── env: experimental hills arena toggle ──
@@ -61,6 +62,8 @@ interface FullSave extends Save,ProgressFields {gems:number;trophies:number;ches
 const freshSave=():FullSave=>migrateProgress({...fresh(),gems:0,trophies:0,chests:[] as Chest[],commander:'rusty' as CommanderId});
 let save:FullSave=freshSave();
 try{collisionDebug.show=localStorage.getItem('crafty-rumble-debug-colliders')==='on'}catch{}
+// v0.1.21: the Workshop/Home draw your parts at your upgrade levels (a LV 4 ram shows 4 toothpicks)
+partLevels.get=id=>save.levels[id]||1;
 // Checks a stored save and upgrades an older one (also used by "Import save code" in Settings).
 // Returns null when the data isn't a usable save.
 function upgradeSave(s:any):FullSave|null{
@@ -115,6 +118,10 @@ initGraphics(save.quality);
 // ───────────── App state ─────────────
 type Page='home'|'garage'|'arena'|'shop';
 let page:Page='home',sandbox=false,testDrive=false,selection:PartId='sugar';
+// v0.1.21: Fixed chassis is hidden for now (Joshua: "let's do free as it's more fun"). Everyone builds with Free
+// blocks; a saved Fixed build stays in the save untouched, so flipping SHOW_FIXED back on brings it right back.
+const SHOW_FIXED=false;
+if(!SHOW_FIXED&&save.build==='Fixed'){save.build='Free'}
 let editMode:EditorMode=save.build==='Fixed'?'replace':'place';
 let category:'Frame'|'Drive'|'Power'|'Tool'='Frame',sideTab:'parts'|'commander'='parts',shopTab:'parts'|'upgrades'='parts';
 /** lead (v0.1.14): which part type the Shop shows (Parts and Upgrades are both grouped by type). */
@@ -238,8 +245,9 @@ function keyStat(id:PartId,lv:number):[string,string]{const p=partInfo(id);
 function buildTotals(cells:Cell[]){const lv=(id:PartId)=>save.levels[id]||1;let grip=0,wheels=0;
  for(const c of cells){const g=wheelGrip(c.id);if(g>0){grip+=g;wheels++}}
  return {
-  hp:cells.reduce((a,c)=>a+partInfo(c.id).hp*hpScale(lv(c.id)),0),
-  mass:cells.reduce((a,c)=>a+partInfo(c.id).mass,0),
+  // v0.1.21: resized parts count at their size (HP × s², weight × s³)
+  hp:cells.reduce((a,c)=>a+partInfo(c.id).hp*hpScale(lv(c.id))*scaleHp(cellScale(c)),0),
+  mass:cells.reduce((a,c)=>a+partInfo(c.id).mass*scaleMass(cellScale(c)),0),
   dps:cells.reduce((a,c)=>a+toolDps(c.id,lv(c.id)),0),
   power:cells.reduce((a,c)=>a+motorPower(c.id),0),
   grip:wheels?grip/wheels:0,          // average grip of all wheels (0 = no wheels yet)
@@ -270,26 +278,39 @@ function upgradeCard(id:PartId){const p=BY_ID[id],lv=save.levels[id]||1,max=lv>=
  ${row('Health',fmt(p.hp*hpScale(lv)),fmt(p.hp*hpScale(lv+1)))}${row('Holding',fmt(partStats(id,lv).hold),fmt(partStats(id,Math.min(10,lv+1)).hold))}${kl!=='MASS'?row(kl,kv,kn):''}
  <button class="btn ${ok?'green':'dark'} lil" data-upgrade="${id}" ${ok?'':'disabled'}>${max?'Max level':`Upgrade · ${ICON.coin}${fmt(cost)}`}</button></section></div>`}
 // ── end ui ──
-function editorButtons(){const tools:[EditorMode,string][]=save.build==='Fixed'?[['replace','Replace']]:[['place','Attach'],['move','Move'],['remove','Remove'],['replace','Replace']];
+function editorButtons(){const tools:[EditorMode,string][]=save.build==='Fixed'?[['replace','Replace'],['resize','Size']]:[['place','Attach'],['move','Move'],['remove','Remove'],['replace','Replace'],['resize','Size']];
  return `<div class="seg">${tools.map(([id,n])=>`<button data-edit="${id}" class="${editMode===id?'active':''}" aria-pressed="${editMode===id}">${n}</button>`).join('')}</div>`}
-function editorHint(){return editMode==='move'?'Drag a block onto another face.':editMode==='remove'?'Tap a block to remove it.':editMode==='replace'?'Drag a part onto a block to swap it.':'Drag a part onto your machine.'}
+function editorHint(){return editMode==='resize'?'Tap a part, then − / + to resize it (0.5× to 2×).':editMode==='move'?'Drag a block onto another face.':editMode==='remove'?'Tap a block to remove it.':editMode==='replace'?'Drag a part onto a block to swap it.':'Drag a part onto your machine.'}
 // Ghost panel: after you drop or tap a part it waits as a see-through ghost. Nudge it one block at a
 // time with the X / Y / Z buttons (colours match the arrows on the ghost, like Blender), then ✓ Place or ✕.
 // Keyboard: ←/→ = X, ↑/↓ = Y, Q/E = Z, Enter = place, Esc = cancel.
-function ghostPanel(){const p=editor?.pending;if(!p)return '';const ok=!!p.plan.next,rm=p.mode==='remove',lacking=!ok&&p.plan.message.includes('Shop');
+// ── v0.1.21 Resize (Size tool): tap a part, then − / + grows or shrinks it in 0.25× steps, like Blender's S key.
+// Real physics: weight × size³ and HP × size², so a 2× wheel weighs 8× and climbs bumps twice as tall.
+let sizeAt:{x:number;y:number;z:number}|null=null;
+const sizeCell=()=>sizeAt?blueprint().find(c=>c.x===sizeAt!.x&&c.y===sizeAt!.y&&c.z===sizeAt!.z)??null:null;
+function sizePanel(){const c=sizeCell();if(!c)return '';const s=cellScale(c),p=partStats(c.id,save.levels[c.id]||1),core=false; // every part can be resized, the core too
+ return `<div class="size-title"><b>${text(BY_ID[c.id].name)}</b></div>
+ <div class="nudge-row size"><button data-act="sizeDown" aria-label="Smaller" ${core||s<=SCALE_MIN?'disabled':''}>−</button><b class="size-val">${s}×</b><button data-act="sizeUp" aria-label="Bigger" ${core||s>=SCALE_MAX?'disabled':''}>+</button></div>
+ <div class="ghost-msg ok">${core?'The core stays its normal size.':`Weight ${(p.mass*scaleMass(s)).toFixed(2)} · HP ${Math.round(p.hp*scaleHp(s))}`}</div>
+ <div class="ghost-actions"><button class="btn dark small" data-act="sizeDone" aria-label="Done">✕</button><button class="btn green small" data-act="sizeReset" ${s===1||core?'disabled':''}>1×</button></div>`}
+function resizeBy(step:number,to?:number){const c=sizeCell();if(!c)return;
+ const plan=planResize(blueprint(),c,to??cellScale(c)+step*SCALE_STEP,next=>classIssue(next));
+ if(!plan.next){toast(plan.message);return}
+ setCells(plan.next);editor?.highlight(sizeCell());syncGhostPanel();toast(plan.message)}
+function ghostPanel(){if(editMode==='resize'&&!editor?.pending)return sizePanel();const p=editor?.pending;if(!p)return '';const ok=!!p.plan.next,rm=p.mode==='remove',lacking=!ok&&p.plan.message.includes('Shop');
  const row=(axis:'x'|'y'|'z',minus:string,plus:string)=>`<div class="nudge-row ${axis}"><button data-nudge="${axis},-1" aria-label="${axis.toUpperCase()} minus">${minus}</button><b>${axis.toUpperCase()}</b><button data-nudge="${axis},1" aria-label="${axis.toUpperCase()} plus">${plus}</button></div>`;
  const label=rm?'✓ Remove':p.mode==='replace'?'✓ Swap':p.mode==='move'?'✓ Move':'✓ Place';
  return `${rm?'':row('x','◀','▶')+row('y','▼','▲')+row('z','↙','↗')}
  <div class="ghost-msg ${ok?(rm?'warn':'ok'):'bad'}">${text(p.plan.message)}</div>
  ${lacking&&!sandbox?`<button class="btn yellow small shop-link" data-page="shop">Go to Shop</button>`:''}
  <div class="ghost-actions"><button class="btn dark small" data-act="ghostCancel" aria-label="Cancel">✕</button><button class="btn ${rm?'red':'green'} small" data-act="ghostPlace" ${ok?'':'disabled'}>${label}</button></div>`}
-function syncGhostPanel(){const el=$('ghostPanel');if(el){el.innerHTML=ghostPanel();el.classList.toggle('on',!!editor?.pending)}frameInsets()}
+function syncGhostPanel(){const el=$('ghostPanel');if(el){el.innerHTML=ghostPanel();el.classList.toggle('on',!!editor?.pending||(editMode==='resize'&&!!sizeCell()))}frameInsets()}
 // ── ui: tell the 3D view which edges of the canvas are covered by buttons/panels, so the Workshop and
 // home camera frames the machine in the free space (long builds never sit under a panel) ──
 function frameInsets(){if(!view||!canvas.isConnected)return;const c=canvas.getBoundingClientRect();if(!c.width)return;
  const box=(sel:string)=>{const e=document.querySelector(sel);if(!e)return null;const r=e.getBoundingClientRect();return r.width&&r.height?r:null};
  let l=0,t=0,r=0,b=0;
- if(page==='garage'){const tools=box('.view-tools'),giz=box('.gizmo'),bar=box('.build-bar'),ghost=editor?.pending?box('.ghost-panel'):null;
+ if(page==='garage'){const tools=box('.view-tools'),giz=box('.gizmo'),bar=box('.build-bar'),ghost=editor?.pending||(editMode==='resize'&&sizeCell())?box('.ghost-panel'):null;
   r=Math.max(0,c.right-Math.min(tools?.left??c.right,giz?.left??c.right));b=bar?c.bottom-bar.top+6:0;l=ghost?ghost.right-c.left+4:0;t=8}
  else if(page==='home'){const lc=box('.left-col'),rc=box('.right-col'),tb=box('.home .topbar'),bb=box('.bottom-bar');
   l=lc?lc.right-c.left:0;r=rc?c.right-rc.left:0;t=tb?tb.bottom-c.top:0;b=bb?c.bottom-bb.top:0}
@@ -302,6 +323,7 @@ let sizePicker=false;
 let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.21',['Resize parts in the Workshop: Size tool, 0.5× to 2× (bigger = heavier and sturdier; big wheels climb ridges)','Toothpick ram: 1 pick per level, 5 ATK each, up to 10 picks','Toothpicks scratch the dirt, and every pick has a collision outline','Ant-farm ground: soil fills the screen when the camera pulls back','Walking bugs no longer jitter in place']],
  ['v0.1.20',['Fixed: "New version available" no longer shows when you already have the newest version']],
  ['v0.1.19',['Parts show real damage: toothpicks fray shorter, sugar crumbles, cans dent and get holes, wood cracks, rubber tears, forks bend, glass shatters','Splinters, crumbs and broken chunks fly off, then fade','Joints between parts are as strong as the weaker material; hurt parts hold on less']],
  ['v0.1.18',['Real materials: every part has its real weight and strength','Weapons only hurt what they really touch','Soft tools wear on hard ones: toothpicks fray on a steel drill','No more damage passing through a weapon into the part behind']],
@@ -381,7 +403,7 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
   ${sideTab==='parts'?`
   <div class="cats">${(['Frame','Drive','Power','Tool'] as const).map(k=>`<button data-category="${k}" class="${category===k?'on':''}">${CAT_LABEL[k]}</button>`).join('')}</div>
   <div class="partgrid">${PARTS.filter(p=>p.id!=='core'&&p.category===category).map(p=>partCard(p.id)).join('')}</div>
-  <div class="seg build-seg"><button data-build="Fixed" class="${save.build==='Fixed'?'active':''}">Fixed<span class="wide"> chassis</span></button><button data-build="Free" class="${save.build==='Free'?'active':''}">Free<span class="wide"> blocks</span></button></div>`
+  ${SHOW_FIXED?`<div class="seg build-seg"><button data-build="Fixed" class="${save.build==='Fixed'?'active':''}">Fixed<span class="wide"> chassis</span></button><button data-build="Free" class="${save.build==='Free'?'active':''}">Free<span class="wide"> blocks</span></button></div>`:''}`
   :`<div class="cmdlist">${COMMANDERS.map(k=>`<button data-commander="${k.id}" class="cmd ${k.id===c.id?'on':''}"><span class="portrait" style="background:${k.color}">${ICON.user}</span><span><b>${k.name}</b><small>${k.type}</small><em>${k.perk}</em></span></button>`).join('')}<p class="small">Placeholder commanders. Their perks will apply in battle soon.</p></div>`}
  </aside>
  <section class="build">
@@ -390,7 +412,7 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
   ${fpsBadge()}
   <div class="bp-tools">${sizeChip()}<button class="btn dark small" data-act="resetBlueprint">Reset</button>${save.build==='Free'?'<button class="btn dark small" data-act="clear">Core only</button>':''}</div>
   <div class="gizmo" id="gizmo" aria-label="View axes: tap X, Y or Z to look along it"></div>
-  <div class="ghost-panel ${editor?.pending?'on':''}" id="ghostPanel">${ghostPanel()}</div>
+  <div class="ghost-panel ${editor?.pending||(editMode==='resize'&&sizeCell())?'on':''}" id="ghostPanel">${ghostPanel()}</div>
   <div class="build-bar">
    ${editorButtons()}
    <div class="hint" id="editorHint" aria-live="polite">${ready(blueprint())?text(ready(blueprint())!):editorHint()}</div>
@@ -548,7 +570,7 @@ function render(){
  frameInsets();coach();
 }
 function setCells(cells:Cell[]){if(sandbox)sandboxCells=cells;else{save.blueprints[save.build]=cells;persist()}view?.setBlueprint(cells);editor?.reset()}
-function setEdit(mode:EditorMode){editMode=mode;editor?.reset();render()}
+function setEdit(mode:EditorMode){editMode=mode;sizeAt=null;editor?.reset();render()}
 
 // ───────────── Actions ─────────────
 function buy(id:PartId){const p=BY_ID[id];if(!p||!available(id)||save.credits<p.price)return;save.credits-=p.price;save.inventory[id]=owned(id)+1;persist();toast(p.name+' purchased');render()}
@@ -606,6 +628,10 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
  if(d.nudge){const [axis,step]=d.nudge.split(','),n=Number(step);editor?.nudge(axis==='x'?n:0,axis==='y'?n:0,axis==='z'?n:0);return}
  if(d.act==='ghostPlace'){editor?.confirm();syncGhostPanel();return}
  if(d.act==='ghostCancel'){editor?.clearPending();return}
+ if(d.act==='sizeUp'){resizeBy(1);return} // v0.1.21 resize
+ if(d.act==='sizeDown'){resizeBy(-1);return}
+ if(d.act==='sizeReset'){resizeBy(0,1);return}
+ if(d.act==='sizeDone'){sizeAt=null;editor?.highlight(null);syncGhostPanel();return}
  if(d.page){upCard=null;if(page==='arena')leave(d.page as Page);if(page==='garage')editor?.reset();settings=false;page=d.page as Page;render();return}
  if(d.buy)return buy(d.buy as PartId);
  if(d.upgrade)return upgrade(d.upgrade as PartId);
@@ -820,6 +846,7 @@ async function init(){
    hint:msg=>{const el=$('editorHint');if(el)el.textContent=msg},
    orbit:(dx,dy)=>{viewGoal=null;if(view){view.yaw+=dx*.012;view.pitch=Math.max(-.3,Math.min(1.35,view.pitch+dy*.009))}},
    pendingChanged:()=>syncGhostPanel(),
+   picked:cell=>{sizeAt=cell?{x:cell.x,y:cell.y,z:cell.z}:null;syncGhostPanel()}, // v0.1.21 Size tool
    extra:next=>classIssue(next), // lead v0.1.12: Micro's 10-part budget, build space and banned parts
    why:id=>!available(id)?`${BY_ID[id].name} is locked: reach ${fmt(TROPHY_NEED[BY_ID[id].unlock]??0)} 🏆 on the Trophy Road.`:`You have no ${BY_ID[id].name} left. Buy one in the Shop (${fmt(BY_ID[id].price)} 🪙).`,
    zoom:factor=>{if(view)view.zoom=Math.max(.45,Math.min(2.3,view.zoom*factor))},active:()=>page==='garage'&&!settings});

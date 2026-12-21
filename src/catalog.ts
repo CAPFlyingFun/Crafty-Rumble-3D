@@ -154,8 +154,8 @@ export const PARTS: Part[] = [
   p('can', 'Soda-can armor', 'Frame', 53, 0.38, 31, 1, 0xb0bec5, 'Thin metal shielding.', { defense: 0.3 }),
   // Tools: ATK per hit × hits per second = damage per second (ram 8, drill 22, saw 27 — same as v0.1.6).
   // energyPerHit × hitsPerSec ≈ the old energy-per-second (ram 0.35, drill 1.8, saw 2.6).
-  p('ram', 'Toothpick ram', 'Tool', 30, 0.22, 17, 1, 0xdab688, 'Cheap toothpick spikes. Every hit shoves the rival back, and charging in with it hits extra hard.', {
-    atk: 4,
+  p('ram', 'Toothpick ram', 'Tool', 30, 0.22, 17, 1, 0xdab688, 'Toothpick spikes, one more with every upgrade (up to 10). Every hit shoves the rival back.', {
+    atk: 5, // per toothpick: partStats gives 5 × picks
     hitsPerSec: 2,
     energyPerHit: 0.175,
   }),
@@ -279,7 +279,23 @@ export interface Cell {
   y: number;
   z: number;
   id: PartId;
+  /**
+   * v0.1.21 resize (like Blender's scale): how big this one part is, 0.5× … 2×. Missing = 1×
+   * (old saves and every rival machine). Real physics follows: weight × s³ (it's a volume),
+   * HP × s² (a thicker part is sturdier), and the model and its collision shapes grow by s.
+   */
+  s?: number;
 }
+/** Resize limits for one part (v0.1.21). */
+export const SCALE_MIN = 0.5,
+  SCALE_MAX = 2,
+  SCALE_STEP = 0.25;
+/** A part's size (1 when it was never resized). Clamped, so a hand-edited save can't break physics. */
+export const cellScale = (c: Pick<Cell, 's'>) =>
+  c.s === undefined || !Number.isFinite(c.s) ? 1 : Math.min(SCALE_MAX, Math.max(SCALE_MIN, c.s));
+/** Weight and HP multipliers for a part resized to s. */
+export const scaleMass = (s: number) => s * s * s,
+  scaleHp = (s: number) => s * s;
 export const FIELD = { minX: -4, maxX: 4, minY: -1, maxY: 4, minZ: -1, maxZ: 1 };
 export const CELL = 0.56; // normalized physics units; visual micro-grid nominally 1 cm
 export const STARTER: Cell[] = [
@@ -356,10 +372,21 @@ export const HP_PER_LEVEL = 0.22,
  * The real numbers for one part at an upgrade level (what the UI should show).
  * Stats a part does not have come back as 0.
  */
+// ── v0.1.21 (Joshua's idea): the toothpick ram is built one toothpick at a time ──
+/** Damage each toothpick adds to the ram. */
+export const RAM_PICK_ATK = 5;
+/** Most toothpicks a ram can hold (= the top upgrade level). */
+export const MAX_PICKS = 10;
+/**
+ * How many toothpicks a ram has at an upgrade level: LV 1 = 1 pick, every upgrade adds one, up to 10.
+ * (Old saves keep their ram level, so a LV 4 ram simply has 4 picks.)
+ */
+export const ramPicks = (level = 1) => Math.max(1, Math.min(MAX_PICKS, Math.floor(level)));
 export function partStats(id: PartId, level = 1) {
   const p = BY_ID[id],
     up = Math.max(0, level - 1),
-    atk = (p.atk || 0) * (1 + ATK_PER_LEVEL * up),
+    // ram: 5 ATK per toothpick (1 pick = 5 … 10 picks = 50). Every other tool: +20% ATK per level.
+    atk = id === 'ram' ? RAM_PICK_ATK * ramPicks(level) : (p.atk || 0) * (1 + ATK_PER_LEVEL * up),
     hitsPerSec = p.hitsPerSec || 0;
   return {
     hp: p.hp * (1 + HP_PER_LEVEL * up),
@@ -388,10 +415,11 @@ export function stats(cells: Cell[], levels: Partial<Record<PartId, number>> = {
   const t = cells.reduce(
     (a, c) => {
       const s = partStats(c.id, levels[c.id] || 1),
-        isWheel = wheel(c.id);
+        isWheel = wheel(c.id),
+        size = cellScale(c); // v0.1.21: a resized part weighs s³ and has s² HP
       return {
-        hp: a.hp + s.hp,
-        mass: a.mass + s.mass,
+        hp: a.hp + s.hp * scaleHp(size),
+        mass: a.mass + s.mass * scaleMass(size),
         dps: a.dps + s.dps,
         atk: a.atk + s.atk,
         power: a.power + s.power,
