@@ -20,7 +20,7 @@
  * so the look, the physics and the damage all come from one place.
  */
 import * as T from 'three';
-import {BY_ID,CELL,type PartId} from './catalog';
+import {BY_ID,CELL,ramPicks,type PartId} from './catalog';
 // ── parts: household models, shared model toolkit (merging, animations) ──
 import {HOUSEHOLD_BUILD,HOUSEHOLD_WHEELS} from './household';
 import {partTemplate,clearPartKit,spinner,ledMat} from './partkit';
@@ -177,9 +177,10 @@ const BUILD:Record<PartId,(g:T.Group,c:number)=>void>={
   for(const z of [-.5,.5]){for(let i=0;i<4;i++)box(g,-.3+i*.2,0,z,.03,.74,.015,0xdbe3e6,.8);box(g,0,.3,z,.6,.12,.02,0x4f86a6,.3)}
   bolts(g,0x5b6a70);
  },
- ram:(g)=>{ // toothpick ram: wooden mount with sharp toothpicks sticking forward
+ ram:(g)=>{ // toothpick ram: wooden mount with sharp toothpicks sticking forward (one per upgrade level)
   mountPlate(g);box(g,-.22,0,0,.34,.62,.72,0xba8652,0,.85);
-  for(const [y,z] of [[.2,0],[-.2,0],[0,.28],[0,-.28],[0,0]] as const){cyl(g,.18,y,z,.05,.5,0xe9d3a6,'x');cyl(g,.58,y,z,.05,.3,0xe9d3a6,'x',0,true)}
+  // each toothpick = a shaft + a sharp cone tip; the slots fill from the middle outward
+  for(const [y,z] of PICK_SLOTS.slice(0,buildPicks)){cyl(g,.18,y,z,.05,.5,0xe9d3a6,'x');cyl(g,.58,y,z,.05,.3,0xe9d3a6,'x',0,true)}
  },
  drill:(g,c)=>{ // twist drill: a motor box and a spinning spiral bit
   mountPlate(g);box(g,-.27,0,0,.34,.64,.7,0x576a6b,.4,.6);
@@ -271,8 +272,27 @@ const BUILD:Record<PartId,(g:T.Group,c:number)=>void>={
 
 /** Builds a part's model at physics size (scaled by CELL), with shadows on. */
 // ── parts: each part type is built once, merged per material (far fewer draw calls) and then cloned (partkit.ts) ──
-export function createPart(id:PartId):T.Group{
- return partTemplate(id,()=>{const g=new T.Group();g.name=id;BUILD[id](g,BY_ID[id].color);g.scale.setScalar(CELL);return g});
+// ── v0.1.21: parts that look different per upgrade level (the toothpick ram grows a pick per level) ──
+/**
+ * Where each toothpick sits on the ram's mount face (y up, z sideways), in fill order: 1 pick in the
+ * middle, then a plus, then the corners, then two more. 10 slots = the max (MAX_PICKS in catalog.ts).
+ */
+export const PICK_SLOTS:readonly (readonly [number,number])[]=[
+ [0,0],[.2,0],[-.2,0],[0,.28],[0,-.28],[.2,.28],[-.2,-.28],[.2,-.28],[-.2,.28],[0,.14]];
+/** Picks for the ram model being built right now (set by createPart just before BUILD.ram runs). */
+let buildPicks=5;
+/**
+ * The upgrade level the Workshop/Home views draw a part at (main.ts points this at the save).
+ * Battles pass each machine's own levels to createPart instead.
+ */
+export const partLevels={get:(_id:PartId)=>1};
+/** The look variant of a part at a level: only the ram changes (its pick count); others have one look. */
+export const lookOf=(id:PartId,level?:number)=>id==='ram'?ramPicks(level??partLevels.get(id)):0;
+/** Template cache key for a part's look ("ram:3" = a ram with 3 picks). */
+export const lookKey=(id:PartId,level?:number)=>id==='ram'?`ram:${lookOf(id,level)}`:id;
+/** Build a part's 3D model. `level` changes the look of parts that grow with upgrades (the ram). */
+export function createPart(id:PartId,level?:number):T.Group{
+ return partTemplate(lookKey(id,level),()=>{buildPicks=lookOf(id,level)||5;const g=new T.Group();g.name=id;BUILD[id](g,BY_ID[id].color);g.scale.setScalar(CELL);return g});
 }
 export function clearPartCaches(){clearPartKit();boxGeo.dispose();torusGeo.dispose();hexGeo.dispose();cylGeo.dispose();coneGeo.dispose();for(const x of mats.values())x.dispose();mats.clear()}
 // ── end parts ──

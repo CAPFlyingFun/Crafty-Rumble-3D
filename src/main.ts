@@ -18,7 +18,8 @@ import {TROPHY_NEED,migrateProgress,applyMatch,ensureDaily,openChest,PRACTICE_CO
 import {chestSlots,sheetHTML,resultRows,missionsReady,badge,powerTag,type Sheet} from './progress-ui';
 // ── end ai ──
 import type { HitMark } from './combat';
-import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,ready,copyCells,rank,stats,reward,fresh,partStats} from './catalog';
+import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,ready,copyCells,rank,stats,reward,fresh,partStats,ramPicks} from './catalog';
+import {partLevels} from './parts';
 import {View} from './view';
 import {WorkshopEditor,type EditorMode} from './editor';
 import {Match,STEP} from './simulation';
@@ -61,6 +62,8 @@ interface FullSave extends Save,ProgressFields {gems:number;trophies:number;ches
 const freshSave=():FullSave=>migrateProgress({...fresh(),gems:0,trophies:0,chests:[] as Chest[],commander:'rusty' as CommanderId});
 let save:FullSave=freshSave();
 try{collisionDebug.show=localStorage.getItem('crafty-rumble-debug-colliders')==='on'}catch{}
+// v0.1.21: the Workshop/Home draw your parts at your upgrade levels (a LV 4 ram shows 4 toothpicks)
+partLevels.get=id=>save.levels[id]||1;
 // Checks a stored save and upgrades an older one (also used by "Import save code" in Settings).
 // Returns null when the data isn't a usable save.
 function upgradeSave(s:any):FullSave|null{
