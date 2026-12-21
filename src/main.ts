@@ -302,6 +302,7 @@ let sizePicker=false;
 let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.20',['Fixed: "New version available" no longer shows when you already have the newest version']],
  ['v0.1.19',['Parts show real damage: toothpicks fray shorter, sugar crumbles, cans dent and get holes, wood cracks, rubber tears, forks bend, glass shatters','Splinters, crumbs and broken chunks fly off, then fade','Joints between parts are as strong as the weaker material; hurt parts hold on less']],
  ['v0.1.18',['Real materials: every part has its real weight and strength','Weapons only hurt what they really touch','Soft tools wear on hard ones: toothpicks fray on a steel drill','No more damage passing through a weapon into the part behind']],
  ['v0.1.17',['Loading screen with the version, a progress bar and time left','Ready for background art (landscape + portrait)']],
@@ -336,13 +337,25 @@ function settingsBody(){const pr=getPrefs();
  return '';
 }
 /** Settings → About: ask the service worker for a newer build right now. */
+/** Ask a service worker which game version it carries (null if it doesn't answer within 1.5 s). */
+function swVersion(w:ServiceWorker|null|undefined):Promise<string|null>{
+ if(!w)return Promise.resolve(null);
+ return new Promise(res=>{const ch=new MessageChannel();const t=setTimeout(()=>res(null),1500);
+  ch.port1.onmessage=e=>{clearTimeout(t);res(typeof e.data==='string'?e.data:null)};
+  try{w.postMessage('version',[ch.port2])}catch{clearTimeout(t);res(null)}})}
+/** Wait until a newly found worker has finished installing (or 6 s pass). */
+function settled(w:ServiceWorker){return new Promise<void>(res=>{if(w.state!=='installing')return res();
+ const t=setTimeout(res,6000);w.addEventListener('statechange',()=>{if(w.state!=='installing'){clearTimeout(t);res()}})})}
 async function checkUpdate(){
  if(!('serviceWorker'in navigator)||!location.protocol.startsWith('http'))return toast(`You're on ${VERSION}`);
  const reg=await navigator.serviceWorker.getRegistration().catch(()=>undefined);if(!reg)return toast(`You're on ${VERSION}`);
  toast('Checking for updates…');
  try{await reg.update()}catch{return toast('Couldn\'t check right now (offline?)')}
- if(reg.installing||reg.waiting){toast('Update found! Reloading…');setTimeout(()=>location.reload(),1200)}
- else toast(`You have the latest version (${VERSION})`)}
+ // v0.1.20 fix: a worker being found isn't enough — reload only if it carries a version different from this page
+ const w=reg.installing||reg.waiting;
+ if(w){await settled(w);const v=await swVersion(w);
+  if(v&&v!==VERSION){toast(`Update found (${v})! Reloading…`);setTimeout(()=>location.reload(),1200);return}}
+ toast(`You have the latest version (${VERSION})`)}
 const cls=():SizeClassId=>save.sizeClass??DEFAULT_CLASS;
 /** The class's own rule for a layout (Small = today's rules, nothing extra). */
 const classIssue=(cells:Cell[])=>cls()==='small'?null:validateClass(cells,cls());
@@ -830,7 +843,11 @@ if(import.meta.env.PROD&&import.meta.env.MODE!=='inline'&&location.protocol.star
   navigator.serviceWorker.register('./sw.js').then(reg=>{
    // check for a new build whenever the app comes back to the front (home-screen apps stay open for days)
    document.addEventListener('visibilitychange',()=>{if(!document.hidden)reg.update().catch(()=>{})})}).catch(()=>{});
-  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!hadController||document.querySelector('.update-toast'))return;
+  navigator.serviceWorker.addEventListener('controllerchange',async()=>{if(!hadController||document.querySelector('.update-toast'))return;
+   // v0.1.20 fix: the page itself always loads fresh from the network, so a new worker taking over usually carries
+   // the SAME version we're already running. Only offer the reload when the worker is really a different version.
+   const v=await swVersion(navigator.serviceWorker.controller);
+   if(!v||v===VERSION||document.querySelector('.update-toast'))return;
    const b=document.createElement('button');b.className='update-toast';b.innerHTML='<b>New version available</b><span>Tap to reload</span>';
    b.addEventListener('click',()=>location.reload());document.body.append(b)})}
  // ── end ui ──
