@@ -5,7 +5,7 @@ import {STARTER,copyCells,ready,validate,rank,reward,resultFor,connected,fresh,s
 import {crashDamage,afterDefense,CRASH_FORCE_THRESHOLD} from '../src/combat';
 await R.init();
 assert.equal(MATCH_SECONDS,120);assert.equal(ready(STARTER),null);
-assert.equal(validate([...STARTER,{id:'sugar',x:4,y:4,z:1}]),'Every part must connect to the core.');
+assert.equal(validate([...STARTER,{id:'sugar',x:4,y:4,z:1}]),'Every part must connect to the cockpit.');
 assert.equal(resultFor(100,0,.5,.2),'VICTORY');assert.equal(resultFor(0,100,.5,.2),'DEFEAT');assert.equal(resultFor(5,5,.5,.5),'DRAW');assert.equal(resultFor(1,1,.4,.3),'VICTORY');
 assert.equal(rank(100),2);assert.equal(reward('VICTORY').xp,100);
 // v0.1.7 combat rules: stats, defense, crash threshold

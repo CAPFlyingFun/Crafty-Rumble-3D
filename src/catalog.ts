@@ -126,7 +126,7 @@ const p = (
 });
 export const PARTS: Part[] = [
   // Frame / armor parts. `defense` = share of damage blocked.
-  p('core', 'Starter core', 'Frame', 110, 2.3, 0, 1, 0x9fbbaf, 'Keep this alive! The heart of your vehicle.', {
+  p('core', 'Starter cockpit', 'Frame', 110, 2.3, 0, 1, 0x9fbbaf, 'Keep this alive! You drive from here.', {
     defense: 0.2,
   }),
   p('sugar', 'Sugar cube', 'Frame', 18, 0.24, 8, 1, 0xfff3d6, 'Light and crumbly; very fragile.'),
@@ -350,7 +350,7 @@ export const TOUCH_RULE = 'Every part must touch another block.';
  */
 export function buildCheck(cells: Cell[]): string | null {
   if (!cells.length) return 'Keep at least one block to build on.';
-  if (cells.filter((c) => c.id === 'core').length > 1) return 'A machine can only have one core.';
+  if (cells.filter((c) => c.id === 'core').length > 1) return 'A machine can only have one cockpit.';
   return shapeCheck(cells) || (groupFrom(cells, cells[0]).size !== cells.length ? TOUCH_RULE : null);
 }
 /** Grid bounds + one part per cell. */
@@ -376,8 +376,8 @@ function shapeCheck(cells: Cell[]): string | null {
 }
 /** Ready for battle: exactly one core, and every part connected to it. */
 export function validate(cells: Cell[]): string | null {
-  if (cells.filter((c) => c.id === 'core').length !== 1) return 'Add the core: every machine needs exactly one.';
-  return shapeCheck(cells) || (connected(cells).size !== cells.length ? 'Every part must connect to the core.' : null);
+  if (cells.filter((c) => c.id === 'core').length !== 1) return 'Add the cockpit: every machine needs exactly one.';
+  return shapeCheck(cells) || (connected(cells).size !== cells.length ? 'Every part must connect to the cockpit.' : null);
 }
 export function ready(cells: Cell[]): string | null {
   return (

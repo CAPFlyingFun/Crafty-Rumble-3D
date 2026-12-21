@@ -295,7 +295,7 @@ const sizeCell=()=>sizeAt?blueprint().find(c=>c.x===sizeAt!.x&&c.y===sizeAt!.y&&
 function sizePanel(){const c=sizeCell();if(!c)return '';const s=cellScale(c),p=partStats(c.id,save.levels[c.id]||1),core=false; // every part can be resized, the core too
  return `<div class="size-title"><b>${text(BY_ID[c.id].name)}</b></div>
  <div class="nudge-row size"><button data-act="sizeDown" aria-label="Smaller" ${core||s<=SCALE_MIN?'disabled':''}>−</button><b class="size-val">${s}×</b><button data-act="sizeUp" aria-label="Bigger" ${core||s>=SCALE_MAX?'disabled':''}>+</button></div>
- <div class="ghost-msg ok">${core?'The core stays its normal size.':`Weight ${(p.mass*scaleMass(s)).toFixed(2)} · HP ${Math.round(p.hp*scaleHp(s))}`}</div>
+ <div class="ghost-msg ok">${core?'The cockpit stays its normal size.':`Weight ${(p.mass*scaleMass(s)).toFixed(2)} · HP ${Math.round(p.hp*scaleHp(s))}`}</div>
  <div class="ghost-actions"><button class="btn dark small" data-act="sizeCancel" aria-label="Cancel">✕</button><button class="btn dark small" data-act="sizeReset" ${s===1||core?'disabled':''}>1×</button><button class="btn green small" data-act="sizeSet" aria-label="Set size">✓ Set</button></div>`}
 function resizeBy(step:number,to?:number){const c=sizeCell();if(!c)return;
  const plan=planResize(blueprint(),c,to??cellScale(c)+step*SCALE_STEP,next=>classIssue(next));
@@ -334,7 +334,7 @@ let sizePicker=false;
 let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
- ['v0.1.23',['Build freely: the core moves, swaps and removes like any block (put it back from Frame); parts just need to touch','Undo / Redo buttons in the Workshop','Size tool: − / + preview, ✓ Set keeps it and closes, ✕ puts the old size back']],
+ ['v0.1.23',['The core is now the Cockpit: move, swap or remove it like any block (put it back from Frame); parts just need to touch','Undo / Redo buttons in the Workshop','Size tool: − / + preview, ✓ Set keeps it and closes, ✕ puts the old size back']],
  ['v0.1.22',['Fixed: parts were drawn too big (wheels looked oversized and sank into the ground)','Bugs crawl now: legs step in a tripod gait while the body stays level (no more shaking)']],
  ['v0.1.21',['Resize parts in the Workshop: Size tool, 0.5× to 2× (bigger = heavier and sturdier; big wheels climb ridges)','Toothpick ram: 1 pick per level, 5 ATK each, up to 10 picks','Toothpicks scratch the dirt, and every pick has a collision outline','Ant-farm ground: soil fills the screen when the camera pulls back','Walking bugs no longer jitter in place']],
  ['v0.1.20',['Fixed: "New version available" no longer shows when you already have the newest version']],
@@ -423,7 +423,7 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
   <div class="scene" id="canvasMount"></div>
   <div class="view-tools"><button class="icon-btn" data-act="undo" aria-label="Undo" ${undoStack.length?'':'disabled'}>${ICON.undo}</button><button class="icon-btn" data-act="redo" aria-label="Redo" ${redoStack.length?'':'disabled'}>${ICON.redo}</button><button class="icon-btn" data-act="rotate" aria-label="Rotate view">${ICON.rotate}</button><button class="icon-btn" data-act="homeView" aria-label="Reset camera">${ICON.house}</button></div>
   ${fpsBadge()}
-  <div class="bp-tools">${sizeChip()}<button class="btn dark small" data-act="resetBlueprint">Reset</button>${save.build==='Free'?'<button class="btn dark small" data-act="clear">Core only</button>':''}</div>
+  <div class="bp-tools">${sizeChip()}<button class="btn dark small" data-act="resetBlueprint">Reset</button>${save.build==='Free'?'<button class="btn dark small" data-act="clear">Cockpit only</button>':''}</div>
   <div class="gizmo" id="gizmo" aria-label="View axes: tap X, Y or Z to look along it"></div>
   <div class="ghost-panel ${editor?.pending||(editMode==='resize'&&sizeCell())?'on':''}" id="ghostPanel">${ghostPanel()}</div>
   <div class="build-bar">
@@ -440,7 +440,7 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
 // Battle name plate (v0.1.7): big bar = whole-machine HP (every part's HP added up), small core badge = the core's HP,
 // thin blue bar = energy. Losing the core loses the match at once, so the badge turns red when the core is low.
 function plate(side:'you'|'rival'){const you=side==='you',k=you?'p':'e';return `<div class="plate ${side}">
- ${you?'<div class="avatar">YOU</div>':''}<div class="plate-body"><div class="plate-top">${you?`<b>You</b>${rival?.playerPower?powerTag(rival.playerPower):''}<span class="core-chip" id="${k}CoreChip" title="Core HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span><span id="${k}HP">100%</span>`:`<span id="${k}HP">100%</span><span class="core-chip" id="${k}CoreChip" title="Core HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span>${rival?powerTag(rival.power):''}<b>${text(rival?.rival.name??'Rival bot')}</b>`}</div>
+ ${you?'<div class="avatar">YOU</div>':''}<div class="plate-body"><div class="plate-top">${you?`<b>You</b>${rival?.playerPower?powerTag(rival.playerPower):''}<span class="core-chip" id="${k}CoreChip" title="Cockpit HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span><span id="${k}HP">100%</span>`:`<span id="${k}HP">100%</span><span class="core-chip" id="${k}CoreChip" title="Cockpit HP"><i class="core-ico"></i><em id="${k}Core">100%</em></span>${rival?powerTag(rival.power):''}<b>${text(rival?.rival.name??'Rival bot')}</b>`}</div>
  <div class="hp"><i id="${k}Bar" style="width:100%"></i></div><div class="thin"><i id="${k}Energy" class="energy" style="width:100%"></i></div></div>
  ${you?'':`<div class="avatar rival-av"${rival?` style="background:${rival.rival.color};color:#0c1424"`:''}>${rival?text(rival.rival.name.slice(0,3).toUpperCase()):'BOT'}</div>`}</div>`}
 function arena(){const auto=driving()==='auto';return `<div class="screen arena">
@@ -510,7 +510,7 @@ const GUIDE:{page:Page;target:string;title:string;body:string}[]=[
  {page:'home',target:'[data-page=garage]',title:'Build your machine',body:'Open the Workshop to add parts from everyday stuff: sugar cubes, bottle caps, toothpicks…'},
  {page:'garage',target:'.partgrid',title:'Drag parts on',body:'Drag a part onto your machine. It waits as a see-through ghost: nudge it with X / Y / Z, then tap ✓.'},
  {page:'garage',target:'[data-act=test]',title:'Try it out',body:'Test drive is a free practice fight. Back home, RUMBLE! battles for coins, gems and trophies.'},
- {page:'arena',target:'.pad.left,.ai-pill',title:'Fight!',body:'Hold ◀ ▶ to drive and TOOL to attack, or turn AUTO on and let the AI drive. Break the rival\'s core or weapons to win.'},
+ {page:'arena',target:'.pad.left,.ai-pill',title:'Fight!',body:'Hold ◀ ▶ to drive and TOOL to attack, or turn AUTO on and let the AI drive. Break the rival\'s cockpit or weapons to win.'},
 ];
 function coach(){document.querySelector('.coach')?.remove();const i=save.guide??0,g=GUIDE[i];if(!g||g.page!==page||settings)return;
  if(document.getElementById('splash')){loading.onDone(coach);return} // lead v0.1.17: tips wait for the loading splash

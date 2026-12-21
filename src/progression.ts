@@ -131,7 +131,7 @@ export function missionText(m: Pick<Mission, 'kind' | 'goal'>) {
     case 'play': return `Play ${n} battles`;
     case 'damage': return `Deal ${n.toLocaleString('en-US')} damage`;
     case 'parts': return `Knock off ${n} rival parts`;
-    case 'ko': return 'Destroy a rival core (K.O.)';
+    case 'ko': return 'Destroy a rival cockpit (K.O.)';
     case 'chest': return 'Open a chest';
     case 'upgrade': return 'Upgrade a part';
   }
