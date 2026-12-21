@@ -660,3 +660,8 @@ body.lefty .ai-pill{left:auto;right:var(--sr)}
 .slot-card small{opacity:.75;font-size:12px}
 .slot-card.empty p{opacity:.7}
 .slot-card .row-gap{margin-top:auto;padding-top:4px}.slot-card .btn.small{height:38px;flex:1}
+/* v0.1.25 cameras: the battle camera button (icon + current view) and the Workshop "Sit in cockpit" toggle */
+.cam-chip{display:inline-flex;align-items:center;gap:5px;color:#fff}
+.cam-chip svg{width:16px;height:16px;flex:none}
+@media (max-width:760px){.cam-chip span{display:none}}
+.view-tools .icon-btn.on{box-shadow:0 0 0 2px #7FE06A inset}

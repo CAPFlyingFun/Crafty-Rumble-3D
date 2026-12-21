@@ -13,10 +13,24 @@ export interface Prefs {
   lefty: boolean;
   /** Buzz when your machine takes a big hit (phones that allow it from a web page; iPhones don't). */
   vibrate: boolean;
+  /** v0.1.25 battle camera: side, chase, first person (fpv), arena or the auto director. */
+  camView: CamView;
+  /** v0.1.25 first person: level the horizon and smooth the bounce (keeps the cockpit's position). */
+  fpvStable: boolean;
+  /** v0.1.25 camera shake 0–100 (60 = the game's normal amount). */
+  shake: number;
 }
+import type { CamView } from "./cameraRig";
+// (kept here, not imported from cameraRig: prefs load at startup, before modules that import the catalog)
+const CAM_VIEWS: CamView[] = ["side", "chase", "fpv", "arena", "director"];
+const isView = (v: unknown): v is CamView => typeof v === "string" && (CAM_VIEWS as string[]).includes(v);
+const SHAKE_DEFAULT = 60;
 const KEY = "crafty-rumble-prefs";
-const DEFAULTS: Prefs = { sfx: 80, music: 45, buttons: "medium", lefty: false, vibrate: true };
+const DEFAULTS: Prefs = { sfx: 80, music: 45, buttons: "medium", lefty: false, vibrate: true, camView: "side", fpvStable: false, shake: SHAKE_DEFAULT };
 
+// (v0.1.25 fix: `num` must exist BEFORE load() runs. It used to be declared below, so load() threw and every
+// phone setting — sound, buttons, handedness — quietly came back as the default after a reload.)
+const num = (v: unknown, d: number) => (typeof v === "number" && v >= 0 && v <= 100 ? v : d);
 let prefs: Prefs = load();
 function load(): Prefs {
   try {
@@ -27,12 +41,14 @@ function load(): Prefs {
       buttons: ["small", "medium", "large"].includes(o.buttons) ? o.buttons : DEFAULTS.buttons,
       lefty: o.lefty === true,
       vibrate: o.vibrate !== false,
+      camView: isView(o.camView) ? o.camView : DEFAULTS.camView,
+      fpvStable: o.fpvStable === true,
+      shake: num(o.shake, DEFAULTS.shake),
     };
   } catch {
     return { ...DEFAULTS };
   }
 }
-const num = (v: unknown, d: number) => (typeof v === "number" && v >= 0 && v <= 100 ? v : d);
 
 export const getPrefs = (): Readonly<Prefs> => prefs;
 export function setPref<K extends keyof Prefs>(k: K, v: Prefs[K]) {

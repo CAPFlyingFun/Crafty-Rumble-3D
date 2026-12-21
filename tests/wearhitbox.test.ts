@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as R from '@dimforge/rapier3d-compat';
 await R.init();
 import { Match } from '../src/simulation';
-import { STARTER, copyCells } from '../src/catalog';
+import { CLASSIC_STARTER as STARTER, copyCells } from '../src/catalog';
 
 /** How far forward (+x in chassis space) a part's hitbox reaches, from its colliders' hull points. */
 function reach(part: any) {

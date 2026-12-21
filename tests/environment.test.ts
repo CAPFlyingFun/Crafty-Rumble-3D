@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import * as R from '@dimforge/rapier3d-compat';
 import {Match,STEP} from '../src/simulation';
-import {STARTER} from '../src/catalog';
+import {CLASSIC_STARTER as STARTER} from '../src/catalog';
 import {Terrain,HALF,ARENA_HALF} from '../src/terrain';
 import {SmoothHillsTerrain} from '../src/environment/smoothHills';
 import {HillsTerrain,HILL_MAPS,hillShape,setHillsEnabled,hillsEnabled,NCOLS,CHUNK} from '../src/environment/hills';

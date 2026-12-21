@@ -1,6 +1,6 @@
 // lead (v0.1.12): the Workshop's size picker rules (Micro budget through the editor's class hook).
 import assert from 'node:assert/strict';
-import { STARTER, copyCells } from '../src/catalog';
+import { CLASSIC_STARTER as STARTER, copyCells } from '../src/catalog';
 import { planAt } from '../src/editor';
 import { validateClass, classPlayable } from '../src/sizeclass';
 const cells = copyCells(STARTER);

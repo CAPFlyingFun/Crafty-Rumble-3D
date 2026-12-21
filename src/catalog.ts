@@ -352,10 +352,23 @@ export const scaleMass = (s: number) => s * s * s,
   scaleHp = (s: number) => s * s;
 export const FIELD = { minX: -4, maxX: 4, minY: -1, maxY: 4, minZ: -1, maxZ: 1 };
 export const CELL = 0.56; // normalized physics units; visual micro-grid nominally 1 cm
+// v0.1.25: the cockpit sits on TOP at the FRONT, like a truck cab, so the first-person view looks out over the
+// ram instead of into the wood block (the battery takes the cockpit's old middle spot, low and central).
 export const STARTER: Cell[] = [
-  { id: 'core', x: 0, y: 0, z: 0 },
+  { id: 'battery', x: 0, y: 0, z: 0 },
   { id: 'stick', x: -1, y: 0, z: 0 },
   { id: 'wood', x: 1, y: 0, z: 0 }, // v0.1.7: sturdy wood block holds the ram + front wheels (was sugar)
+  { id: 'core', x: 1, y: 1, z: 0 }, // the Starter cockpit, on the wood block, nothing in front of its window
+  { id: 'motor', x: -1, y: 1, z: 0 },
+  { id: 'ram', x: 2, y: 0, z: 0 },
+  ...[-1, 1].flatMap((x) => [-1, 1].map((z) => ({ id: 'cap' as const, x, y: 0, z }))),
+];
+/** The starter layout before v0.1.25 (cockpit in the middle). Older saves look like this; tests built on its
+ * exact shape use it. */
+export const CLASSIC_STARTER: Cell[] = [
+  { id: 'core', x: 0, y: 0, z: 0 },
+  { id: 'stick', x: -1, y: 0, z: 0 },
+  { id: 'wood', x: 1, y: 0, z: 0 },
   { id: 'battery', x: 0, y: 1, z: 0 },
   { id: 'motor', x: -1, y: 1, z: 0 },
   { id: 'ram', x: 2, y: 0, z: 0 },

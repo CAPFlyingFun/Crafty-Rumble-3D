@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import * as R from '@dimforge/rapier3d-compat';
 import { Match, STEP } from '../src/simulation';
-import { STARTER, copyCells, stats, cellScale, partStats, type Cell } from '../src/catalog';
+import { CLASSIC_STARTER as STARTER, copyCells, stats, cellScale, partStats, type Cell } from '../src/catalog';
 import { partCollider, partOutline } from '../src/collision';
 import { planResize } from '../src/editor';
 import { setHillsEnabled } from '../src/environment/hills';
