@@ -27,7 +27,7 @@
  */
 import * as R from "@dimforge/rapier3d-compat";
 import * as T from "three";
-import { ARENA_HALF, HALF, Terrain, grassMaterial, type DiggingMachine } from "../terrain";
+import { ARENA_HALF, HALF, Terrain, antFarmGlass, deepSoil, grassMaterial, type DiggingMachine } from "../terrain";
 import { CELL } from "../catalog";
 import { currentEnvironment } from "./defs";
 import { bladeGeometry } from "./plants";
@@ -129,6 +129,11 @@ export class SmoothHillsTerrain extends Terrain {
       new T.MeshStandardMaterial({ color: new T.Color(env.soil.deep).multiplyScalar(0.8), roughness: 1 }),
     );
     this.group.add(bank);
+    // ── ant farm (v0.1.21): the meshed soil stops at YB, so a deep soil face carries on below it (tucked
+    // just behind the meshed front face, which sits half a row in from ZF), and a faint glass pane
+    // covers the whole front. However far the camera pulls back, the bottom of the screen is soil.
+    this.group.add(deepSoil(YB + 0.3, ZF - DZ * 0.5 - 0.03));
+    this.group.add(antFarmGlass((x) => hillShape(x, map), ZF + 0.03));
     for (let c = 0; c * CHUNK < NX; c++) {
       this.remesh(c);
       this.buildChunk(c);

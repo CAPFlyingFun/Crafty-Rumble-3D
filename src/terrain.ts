@@ -139,9 +139,11 @@ export class Terrain {
       lawnMat,
     );
     lawn.receiveShadow = true;
-    // the front cut-away: x −HALF…HALF, y −13…0 at z = 2, darker toward the bottom
-    const front = new T.Mesh(frontFace(-HALF, HALF, -13, 0, 2), sideMat);
+    // the front cut-away: x −HALF…HALF, from the lawn (y = 0) all the way down to SOIL_FLOOR at z = 2,
+    // darker toward the bottom. v0.1.21: it reaches so deep the camera never sees past it (ant farm).
+    const front = new T.Mesh(frontFace(-HALF, HALF, SOIL_FLOOR, 0, 2), sideMat);
     front.receiveShadow = true;
+    this.group.add(antFarmGlass(() => 0, 2.02));
     this.track = new T.Mesh(new T.BufferGeometry(), dirtMat);
     this.track.receiveShadow = true;
     this.group.add(lawn, front, this.track);
@@ -428,6 +430,79 @@ function quads(list: number[][]) {
   g.deleteAttribute("color");
   return g;
 }
+/**
+ * ANT FARM (v0.1.21). Joshua: "treat the battle ground like an ant farm". The arena is a slice of
+ * backyard seen from the side, so whatever way the camera pulls back, the lower part of the screen
+ * must be SOIL, never sky. SOIL_FLOOR is far deeper than the widest battle camera can see.
+ * (Later: ants digging tunnels and walking in this soil face, like TCS. The deep face is a plain,
+ * flat plane at a known z, so tunnels and ants can be drawn on it.)
+ */
+export const SOIL_FLOOR = -40;
+
+/**
+ * A deep soil face: a vertical wall of earth at depth z from SOIL_FLOOR up to `top`, the length of
+ * the whole ground. Used under the hills arenas, whose own meshes stop a few units down.
+ */
+export function deepSoil(top: number, z: number) {
+  const env = currentEnvironment(),
+    tex = dirtSideTexture(env.soil, env.id),
+    mesh = new T.Mesh(
+      frontFace(-HALF, HALF, SOIL_FLOOR, top, z),
+      new T.MeshStandardMaterial({ map: tex, color: tex ? 0xffffff : env.soil.deep, roughness: 1, vertexColors: true }),
+    );
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * The ant farm's glass: a very faint pane over the front of the soil, with a bright rim along its
+ * top edge (where it meets the ground) and a few soft diagonal glints. It's only a look: no physics,
+ * no depth writes, so nothing behind it gets hidden. `ground(x)` is the height of the top edge.
+ */
+export function antFarmGlass(ground: (x: number) => number, z: number) {
+  const g = new T.Group(),
+    step = 0.4,
+    pane: number[] = [],
+    rim: number[] = [];
+  for (let x = -HALF; x < HALF - 1e-6; x += step) {
+    const x1 = Math.min(HALF, x + step),
+      y0 = ground(x),
+      y1 = ground(x1);
+    pane.push(x, SOIL_FLOOR, z, x1, SOIL_FLOOR, z, x1, y1, z, x, SOIL_FLOOR, z, x1, y1, z, x, y0, z);
+    // the rim: a thin band just under the top edge (a glass edge catches the light)
+    const t = 0.035;
+    rim.push(x, y0 - t, z, x1, y1 - t, z, x1, y1, z, x, y0 - t, z, x1, y1, z, x, y0, z);
+  }
+  const mesh = (pos: number[], opacity: number) => {
+    const geo = new T.BufferGeometry();
+    geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+    const m = new T.Mesh(
+      geo,
+      new T.MeshBasicMaterial({ color: 0xeaf6ff, transparent: true, opacity, depthWrite: false }),
+    );
+    m.renderOrder = 2; // after the soil, so it tints it
+    return m;
+  };
+  g.add(mesh(pane, 0.045), mesh(rim, 0.22));
+  // soft diagonal glints, spaced along the ground (a slanted thin quad each, from deep up to the top)
+  const glints: number[] = [];
+  for (let x = -HALF + 3; x < HALF; x += 7.3) {
+    for (const [dx, w] of [
+      [0, 0.5],
+      [0.9, 0.18],
+    ]) {
+      const a = x + dx,
+        top = ground(a) - 0.1,
+        bot = top - 6,
+        lean = 2.2; // the glint leans right as it goes up
+      glints.push(a - lean, bot, z, a - lean + w, bot, z, a + w, top, z, a - lean, bot, z, a + w, top, z, a, top, z);
+    }
+  }
+  g.add(mesh(glints, 0.05));
+  g.name = "ant-farm-glass";
+  return g;
+}
+
 /** The front cut-away face, split into bands so it darkens smoothly with depth. */
 function frontFace(x0: number, x1: number, y0: number, y1: number, z: number) {
   const b = new QuadBuilder(2.6, 4);
