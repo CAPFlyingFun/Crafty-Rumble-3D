@@ -118,6 +118,10 @@ initGraphics(save.quality);
 // ───────────── App state ─────────────
 type Page='home'|'garage'|'arena'|'shop';
 let page:Page='home',sandbox=false,testDrive=false,selection:PartId='sugar';
+// v0.1.21: Fixed chassis is hidden for now (Joshua: "let's do free as it's more fun"). Everyone builds with Free
+// blocks; a saved Fixed build stays in the save untouched, so flipping SHOW_FIXED back on brings it right back.
+const SHOW_FIXED=false;
+if(!SHOW_FIXED&&save.build==='Fixed'){save.build='Free'}
 let editMode:EditorMode=save.build==='Fixed'?'replace':'place';
 let category:'Frame'|'Drive'|'Power'|'Tool'='Frame',sideTab:'parts'|'commander'='parts',shopTab:'parts'|'upgrades'='parts';
 /** lead (v0.1.14): which part type the Shop shows (Parts and Upgrades are both grouped by type). */
@@ -399,7 +403,7 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
   ${sideTab==='parts'?`
   <div class="cats">${(['Frame','Drive','Power','Tool'] as const).map(k=>`<button data-category="${k}" class="${category===k?'on':''}">${CAT_LABEL[k]}</button>`).join('')}</div>
   <div class="partgrid">${PARTS.filter(p=>p.id!=='core'&&p.category===category).map(p=>partCard(p.id)).join('')}</div>
-  <div class="seg build-seg"><button data-build="Fixed" class="${save.build==='Fixed'?'active':''}">Fixed<span class="wide"> chassis</span></button><button data-build="Free" class="${save.build==='Free'?'active':''}">Free<span class="wide"> blocks</span></button></div>`
+  ${SHOW_FIXED?`<div class="seg build-seg"><button data-build="Fixed" class="${save.build==='Fixed'?'active':''}">Fixed<span class="wide"> chassis</span></button><button data-build="Free" class="${save.build==='Free'?'active':''}">Free<span class="wide"> blocks</span></button></div>`:''}`
   :`<div class="cmdlist">${COMMANDERS.map(k=>`<button data-commander="${k.id}" class="cmd ${k.id===c.id?'on':''}"><span class="portrait" style="background:${k.color}">${ICON.user}</span><span><b>${k.name}</b><small>${k.type}</small><em>${k.perk}</em></span></button>`).join('')}<p class="small">Placeholder commanders. Their perks will apply in battle soon.</p></div>`}
  </aside>
  <section class="build">
