@@ -274,7 +274,7 @@ function upgradeCard(id:PartId){const p=BY_ID[id],lv=save.levels[id]||1,max=lv>=
  ${row('Health',fmt(p.hp*hpScale(lv)),fmt(p.hp*hpScale(lv+1)))}${row('Holding',fmt(partStats(id,lv).hold),fmt(partStats(id,Math.min(10,lv+1)).hold))}${kl!=='MASS'?row(kl,kv,kn):''}
  <button class="btn ${ok?'green':'dark'} lil" data-upgrade="${id}" ${ok?'':'disabled'}>${max?'Max level':`Upgrade · ${ICON.coin}${fmt(cost)}`}</button></section></div>`}
 // ── end ui ──
-function editorButtons(){const tools:[EditorMode,string][]=save.build==='Fixed'?[['replace','Replace']]:[['place','Attach'],['move','Move'],['remove','Remove'],['replace','Replace'],['resize','Size']];
+function editorButtons(){const tools:[EditorMode,string][]=save.build==='Fixed'?[['replace','Replace'],['resize','Size']]:[['place','Attach'],['move','Move'],['remove','Remove'],['replace','Replace'],['resize','Size']];
  return `<div class="seg">${tools.map(([id,n])=>`<button data-edit="${id}" class="${editMode===id?'active':''}" aria-pressed="${editMode===id}">${n}</button>`).join('')}</div>`}
 function editorHint(){return editMode==='resize'?'Tap a part, then − / + to resize it (0.5× to 2×).':editMode==='move'?'Drag a block onto another face.':editMode==='remove'?'Tap a block to remove it.':editMode==='replace'?'Drag a part onto a block to swap it.':'Drag a part onto your machine.'}
 // Ghost panel: after you drop or tap a part it waits as a see-through ghost. Nudge it one block at a
@@ -284,7 +284,7 @@ function editorHint(){return editMode==='resize'?'Tap a part, then − / + to re
 // Real physics: weight × size³ and HP × size², so a 2× wheel weighs 8× and climbs bumps twice as tall.
 let sizeAt:{x:number;y:number;z:number}|null=null;
 const sizeCell=()=>sizeAt?blueprint().find(c=>c.x===sizeAt!.x&&c.y===sizeAt!.y&&c.z===sizeAt!.z)??null:null;
-function sizePanel(){const c=sizeCell();if(!c)return '';const s=cellScale(c),p=partStats(c.id,save.levels[c.id]||1),core=c.id==='core';
+function sizePanel(){const c=sizeCell();if(!c)return '';const s=cellScale(c),p=partStats(c.id,save.levels[c.id]||1),core=false; // every part can be resized, the core too
  return `<div class="size-title"><b>${text(BY_ID[c.id].name)}</b></div>
  <div class="nudge-row size"><button data-act="sizeDown" aria-label="Smaller" ${core||s<=SCALE_MIN?'disabled':''}>−</button><b class="size-val">${s}×</b><button data-act="sizeUp" aria-label="Bigger" ${core||s>=SCALE_MAX?'disabled':''}>+</button></div>
  <div class="ghost-msg ok">${core?'The core stays its normal size.':`Weight ${(p.mass*scaleMass(s)).toFixed(2)} · HP ${Math.round(p.hp*scaleHp(s))}`}</div>

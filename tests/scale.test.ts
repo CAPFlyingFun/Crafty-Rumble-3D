@@ -44,7 +44,7 @@ await R.init();
   a.dispose(); b.dispose();
 }
 
-// 4. The Size tool's planner: snaps to 0.25 steps, keeps the core 1×, refuses wheels that would touch,
+// 4. The Size tool's planner: snaps to 0.25 steps, resizes the core too, refuses wheels that would touch,
 //    stores 1× as "no s", and the size survives a save round trip.
 {
   const cells: Cell[] = copyCells(STARTER),
@@ -53,7 +53,9 @@ await R.init();
   assert.equal(p.size, 1.5, 'snaps to the nearest 0.25 step');
   assert.ok(p.next, p.message);
   assert.equal(p.next!.find((c) => c.x === capAt.x && c.y === capAt.y && c.z === capAt.z)!.s, 1.5);
-  assert.equal(planResize(cells, { x: 0, y: 0, z: 0 }, 2).next, null, 'the core stays 1×');
+  const coreBig = planResize(cells, { x: 0, y: 0, z: 0 }, 2);
+  assert.ok(coreBig.next, 'every object can be resized, the core too');
+  assert.equal(coreBig.next!.find((c) => c.id === 'core')!.s, 2);
   // the wheel 2 blocks behind is already 1.75×: growing this one to 1.75× too makes them touch → refused
   // (radii 0.6 × 1.75 + 0.6 × 1.75 = 2.1 blocks > 2 blocks apart)
   const grown = cells.map((c) => (c.id === 'cap' && c.z === capAt.z && c.x !== capAt.x ? { ...c, s: 1.75 } : c));

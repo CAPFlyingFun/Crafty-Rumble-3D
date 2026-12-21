@@ -73,7 +73,7 @@ export function planResize(
   const size = Math.round(Math.min(SCALE_MAX, Math.max(SCALE_MIN, s)) / SCALE_STEP) * SCALE_STEP,
     here = cells.find((c) => same(c, at));
   if (!here) return { next: null, message: 'Tap a part to resize it.', size };
-  if (here.id === 'core') return { next: null, message: 'The core stays its normal size.', size: 1 };
+  // (Joshua: every object can be resized — the core too.)
   const next = cells.map((c) => {
     if (!same(c, at)) return { ...c };
     const { s: _old, ...rest } = c;
