@@ -302,6 +302,7 @@ let sizePicker=false;
 let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.19',['Parts show real damage: toothpicks fray shorter, sugar crumbles, cans dent and get holes, wood cracks, rubber tears, forks bend, glass shatters','Splinters, crumbs and broken chunks fly off, then fade','Joints between parts are as strong as the weaker material; hurt parts hold on less']],
  ['v0.1.18',['Real materials: every part has its real weight and strength','Weapons only hurt what they really touch','Soft tools wear on hard ones: toothpicks fray on a steel drill','No more damage passing through a weapon into the part behind']],
  ['v0.1.17',['Loading screen with the version, a progress bar and time left','Ready for background art (landscape + portrait)']],
  ['v0.1.16',['3 save slots: keep separate games and switch any time','Reset this slot (asks twice) in Settings → Saves']],
