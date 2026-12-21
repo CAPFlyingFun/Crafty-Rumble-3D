@@ -9,7 +9,7 @@
  *
  * The view never changes how the machine drives: it is separate from Manual / Auto.
  */
-import * as catalog from './catalog';
+import { seatOf } from './parts';
 import type { FxKind } from './fx/events';
 
 export type CamView = 'side' | 'chase' | 'fpv' | 'arena' | 'director';
@@ -46,16 +46,14 @@ export interface Seat {
   at: [number, number, number];
   fov: number;
 }
-/** The Starter cockpit's seat: just above its roof, at the front, looking forward. */
-export const DEFAULT_SEAT: Seat = { at: [0.12, 0.62, 0], fov: 75 };
+/** Fallback seat (a part with no seat spec): just above its centre, looking forward. */
+export const DEFAULT_SEAT: Seat = { at: [0, 0.1, 0], fov: 75 };
 /**
- * ── INTEGRATION POINT (cockpits) ──
- * The COCKPITS update adds `seatOf(id)` to catalog.ts (one seat per cockpit design). Until it exists,
- * every cockpit uses DEFAULT_SEAT. Nothing else in the camera code needs to change when it lands.
+ * Each cockpit design's seat comes from parts.ts (SEATS / seatOf, v0.1.24). The camera places it with the
+ * cockpit part's LIVE world transform, so rotation (cell.r), size and the machine's tilt all carry over.
  */
 export function seatFor(id: string): Seat {
-  const fn = (catalog as unknown as { seatOf?: (id: string) => Seat | null | undefined }).seatOf;
-  return fn?.(id) ?? DEFAULT_SEAT;
+  return (seatOf(id as Parameters<typeof seatOf>[0]) as Seat | undefined) ?? DEFAULT_SEAT;
 }
 
 // ── Shake ─────────────────────────────────────────────────────────────────────────────────────────

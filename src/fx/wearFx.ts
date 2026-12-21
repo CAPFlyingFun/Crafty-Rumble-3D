@@ -272,7 +272,7 @@ export class WearFX {
           this.scaleX(k, 1 - 0.16 * h, w.box.min.x);
           k.o.scale.y = k.scale.y * (1 + 0.04 * h);
         }
-        const holey = w.fails === "hole" || part.cell.id === "cardboard" || part.cell.id === "cardarmor";
+        const holey = w.fails === "hole" || part.cell.id === "cardboard" || part.cell.id === "cardarmor" || part.cell.id === "matchbox"; // v0.1.24: the matchbox cab is cardboard too
         if (holey) this.holes(w, Math.min(4, w.step), front - (front - w.box.min.x) * 0.16 * h);
         break;
       }

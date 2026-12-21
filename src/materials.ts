@@ -31,6 +31,8 @@ export const MATERIALS = {
   spring: { name: "Spring steel", density: 7850, strength: 1700, hardness: 450, fails: "bend" },
   stainless: { name: "Stainless steel 304", density: 8030, strength: 560, hardness: 200, fails: "bend" },
   steel: { name: "Mild steel", density: 7850, strength: 400, hardness: 150, fails: "bend" },
+  /** v0.1.24: a sewing thimble — hard plated steel that dents (it's a shell, not a wire, so it doesn't bend) */
+  thimble: { name: "Plated steel (thimble)", density: 7850, strength: 420, hardness: 180, fails: "dent" },
   tinplate: { name: "Tinplate steel", density: 7850, strength: 350, hardness: 150, fails: "dent" },
   brass: { name: "Brass", density: 8500, strength: 370, hardness: 110, fails: "dent" },
   zamak: { name: "Zinc die-cast", density: 6600, strength: 270, hardness: 100, fails: "split" },
@@ -61,6 +63,12 @@ export type MaterialId = keyof typeof MATERIALS;
  */
 export const PART_MATERIAL: Record<PartId, { mat: MaterialId; fill: number }> = {
   core: { mat: "pine", fill: 4.2 }, // pine block with steel corner brackets (heavy on purpose)
+  // ── v0.1.24 cockpits: weight = real material × how solid the shell is ──
+  matchbox: { mat: "cardboard", fill: 0.6 }, // a thin cardboard tray + sleeve: almost nothing (0.09)
+  bubble: { mat: "pet", fill: 0.2 }, // a clear PET bottle dome on a cap ring (0.34)
+  wedge: { mat: "tinplate", fill: 0.09 }, // a tin truck cab + glass windshield (0.86)
+  thimble: { mat: "thimble", fill: 0.22 }, // a solid steel thimble: heavy (2.11)
+  canopy: { mat: "abs", fill: 0.35 }, // ABS toy-plane fuselage + clear canopy (0.46)
   sugar: { mat: "sugar", fill: 1 },
   wood: { mat: "pine", fill: 1 },
   cardboard: { mat: "cardboard", fill: 1 },

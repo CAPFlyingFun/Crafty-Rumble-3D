@@ -1,8 +1,9 @@
 import * as T from 'three';
 import { type Cell, CELL, cellScale } from './catalog';
-import { createPart, lookKey } from './parts';
+import { createPart, lookKey, rotQuat, cellSeat } from './parts';
 import { tickPartAnimations } from './partkit'; // ── parts ──
 import { type Match } from './simulation';
+import { isCockpit } from './catalog';
 import { Director, seatFor, shotFor, type CamView, type Shot } from './cameraRig'; // v0.1.25 cameras
 import { stabilize } from './cameraRig';
 import { seed } from './terrain';
@@ -55,6 +56,7 @@ export class View {
   private tmpV2 = new T.Vector3();
   private tmpQ = new T.Quaternion();
   private tmpE = new T.Euler(0, 0, 0, 'YXZ');
+  private sitMat = new T.Matrix4();
   private lookQ = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), -Math.PI / 2); // camera −z → part +x
   workshop = new T.Group();
   stand = new T.Group();
@@ -243,6 +245,7 @@ export class View {
       const p = createPart(c.id);
       p.position.set(c.x * CELL, c.y * CELL, c.z * CELL);
       p.scale.multiplyScalar(cellScale(c)); // v0.1.22 fix: multiply — the model already carries the grid scale
+      p.quaternion.copy(rotQuat(c)); // v0.1.24: Rotate tool
       parts.add(p);
     }
     // The display machine never moves, so its ~7 meshes per part are merged into ONE mesh per material
@@ -329,7 +332,7 @@ export class View {
   /** The shot for this frame: the player's view, or the director's pick. */
   private pickShot(dt: number, gap: number): Shot {
     const m = this.match!;
-    const cockpit = m.player.parts.find((q) => q.cell.id === 'core');
+    const cockpit = m.player.parts.find((q) => isCockpit(q.cell.id));
     const alive = !!cockpit?.active;
     const closing = dt > 0 ? (this.lastGap - gap) / dt : 0;
     this.lastGap = gap;
@@ -372,7 +375,7 @@ export class View {
       this.active = this.pcam;
       return;
     }
-    const cockpit = me.parts.find((q) => q.cell.id === 'core');
+    const cockpit = me.parts.find((q) => isCockpit(q.cell.id));
     if (!cockpit) return;
     const seat = seatFor(cockpit.cell.id), mesh = cockpit.mesh;
     mesh.updateWorldMatrix(true, false);
@@ -438,13 +441,17 @@ export class View {
       // ── v0.1.25 Workshop "Sit in cockpit": look out from the cockpit seat of the current blueprint ──
       this.active = this.camera;
       if (this.sitting && this.sitCell && this.mode === 'workshop') {
-        const c = this.sitCell, seat = seatFor(c.id), sz = cellScale(c);
-        this.tmpV.set((c.x + seat.at[0] * sz) * CELL, (c.y + seat.at[1] * sz) * CELL, (c.z + seat.at[2] * sz) * CELL);
+        // cellSeat (parts.ts): the seat in machine space, already following the cell's size and rotation
+        const c = this.sitCell, seat = cellSeat(c, 1) ?? { pos: this.tmpV2.set(c.x * CELL, (c.y + 0.1) * CELL, c.z * CELL), forward: new T.Vector3(1, 0, 0), up: new T.Vector3(0, 1, 0), fov: 75 };
         this.workshop.updateMatrixWorld(true);
-        this.pcam.position.copy(this.workshop.localToWorld(this.tmpV));
-        this.tmpE.set(this.sitLook.pitch, this.sitLook.yaw - Math.PI / 2, 0, 'YXZ');
-        this.pcam.quaternion.setFromEuler(this.tmpE);
-        this.setPersp(seat.fov, aspect, 0.01);
+        this.pcam.position.copy(this.workshop.localToWorld(this.tmpV.copy(seat.pos)));
+        // face the seat's forward with its up, then turn by the player's look-around drag
+        this.sitMat.lookAt(this.tmpV.set(0, 0, 0), this.tmpV2.copy(seat.forward), seat.up); // (camera's −z → forward)
+        this.pcam.quaternion.setFromRotationMatrix(this.sitMat);
+        this.tmpE.set(this.sitLook.pitch, this.sitLook.yaw, 0, 'YXZ');
+        this.pcam.quaternion.multiply(this.tmpQ.setFromEuler(this.tmpE));
+        const fov = seat.fov;
+        this.setPersp(fov, aspect, 0.01);
         this.active = this.pcam;
       }
       this.sun.position.set(-6, 10, 7);

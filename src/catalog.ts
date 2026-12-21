@@ -27,8 +27,10 @@ export type PartId =
   | 'flipper'
   | 'tape'
   | 'bander'
-  | 'magnifier';
+  | 'magnifier'
   // ── end weapons ──
+  // ── v0.1.24 cockpits (the Starter cockpit keeps the old id 'core' so every save still loads) ──
+  | CockpitId;
 /**
  * One buildable part. Every part has HP and Mass; the other stats only matter for some part types
  * (v0.1.7 battle redo). Agents A (driving) and D (Workshop) read these exact field names.
@@ -205,6 +207,7 @@ export const PARTS: Part[] = [
     atk: 2.2, hitsPerSec: 6, energyPerHit: 0.2,
   }),
   // ── end weapons ──
+  // ── v0.1.24 COCKPITS: see the COCKPITS section below ──
   p('gear', 'Brass gear', 'Drive', 34, 0.38, 39, 2, 0xc2924a, 'Decorative transmission block for now.'),
   p('axle', 'Mini axle', 'Drive', 32, 0.32, 21, 1, 0x909fa6, 'Structural axle adapter for now.'),
   // ── parts: household parts are added from HOUSEHOLD (below) ──
@@ -252,6 +255,40 @@ export const HOUSEHOLD: Part[] = [
   p('engine', 'Toy-car engine', 'Power', 64, 1.15, 90, 4, 0xb8402f, 'Big push, big thirst: burns extra energy while driving.', { hold: 90, power: 58, energyUse: 0.4 }),
 ];
 PARTS.push(...HOUSEHOLD);
+// ───────────── v0.1.24 COCKPITS ─────────────
+/**
+ * Six cockpits (Joshua: "make each unique rather than simply stronger than the previous one").
+ * Each one's strengths and weaknesses come from what it's really made of (materials.ts: weight and
+ * strength), its shape (its hitbox is its real shape: slopes and domes make hits glance off) and what
+ * you can see out of it (its windows — the first-person camera sits at its seat, see SEATS in parts.ts).
+ * Exactly one cockpit per machine; whichever one it is, losing it is a K.O.
+ * The Starter cockpit keeps the id 'core' so old saves, save codes and rival machines keep working.
+ */
+export type CockpitId = 'matchbox' | 'bubble' | 'wedge' | 'thimble' | 'canopy';
+export const COCKPITS: Part[] = [
+  // featherweight cardboard tray: almost free and super light (machines get faster), but it crumples
+  p('matchbox', 'Matchbox cab', 'Frame', 40, 0.09, 20, 1, 0xd9473a,
+    'A cardboard matchbox cab. Featherweight and cheap, but flimsy, with only a small front window.', { hold: 55 }),
+  // clear bottle dome on a metal cap: see in every direction, but the plastic dome is thin
+  p('bubble', 'Bottle-cap bubble', 'Frame', 60, 0.34, 45, 2, 0x8fd3ff,
+    'A clear bottle dome on a metal cap. The widest view of all, and round so hits slide off; the thin dome cracks.', { hold: 70, defense: 0.05 }),
+  // truck cab: sloped windshield on a tin body; sits on top of a block, rams ride up its slope
+  p('wedge', 'Wedge windshield', 'Frame', 85, 0.86, 70, 3, 0x3f7fb6,
+    'A truck cab with a sloped windshield. Put it ON TOP of your machine: head-on hits glance up its slope.', { hold: 95, defense: 0.15 }),
+  // a steel thimble: a tank of a cockpit, heavy, with a narrow slit to peek through
+  p('thimble', 'Thimble pod', 'Frame', 130, 2.1, 95, 4, 0xb9bfc4,
+    'A steel sewing thimble. The toughest cockpit there is, but heavy, and you peek through a narrow slit.', { hold: 120, defense: 0.3 }),
+  // toy airplane canopy: long and low, the best forward view, light plastic
+  p('canopy', 'Toy-plane canopy', 'Frame', 70, 0.46, 120, 5, 0xe8b23a,
+    'A toy airplane cockpit: long, low and sleek, with the best view forward. Light plastic body.', { hold: 80, defense: 0.1 }),
+];
+PARTS.push(...COCKPITS);
+/** Every cockpit id (the Starter cockpit's id is 'core'). */
+export const COCKPIT_IDS: readonly PartId[] = ['core', ...COCKPITS.map((p) => p.id)];
+const COCKPIT_SET = new Set<PartId>(COCKPIT_IDS);
+/** Is this part a cockpit? (Any cockpit is "the core": the one part a machine must keep alive.) */
+export const isCockpit = (id: PartId) => COCKPIT_SET.has(id);
+// ───────────── end cockpits ─────────────
 /** Trophies needed for each part `unlock` tier (Trophy Road). Tiers 4–5 are new in v0.1.11. */
 export const UNLOCK_TROPHIES: Record<number, number> = { 1: 0, 2: 100, 3: 250, 4: 450, 5: 700 };
 /** Gives drive (motors / engines / wind-up). */
@@ -285,7 +322,24 @@ export interface Cell {
    * HP × s² (a thicker part is sturdier), and the model and its collision shapes grow by s.
    */
   s?: number;
+  /**
+   * v0.1.24 rotation (Rotate tool): quarter turns, packed in one small number so old saves and
+   * save codes stay tiny. r & 3 = turns around Y (yaw: facing forward/back/sideways),
+   * (r >> 2) & 3 = turns around Z (tilt: nose up / down). Missing or 0 = the part's normal way up.
+   * The model, collision shape, outline, wheel axle, weapon direction and cockpit seat all follow it.
+   */
+  r?: number;
 }
+/** A part's rotation as {yaw, tilt} quarter turns (0..3 each). */
+export const cellRot = (c: Pick<Cell, 'r'>) => {
+  const r = c.r !== undefined && Number.isInteger(c.r) ? c.r & 15 : 0;
+  return { yaw: r & 3, tilt: (r >> 2) & 3 };
+};
+/** Pack yaw/tilt quarter turns into a cell's `r` (undefined when it's the normal orientation). */
+export const packRot = (yaw: number, tilt: number) => {
+  const r = (((yaw % 4) + 4) % 4) | ((((tilt % 4) + 4) % 4) << 2);
+  return r === 0 ? undefined : r;
+};
 /** Resize limits for one part (v0.1.21). */
 export const SCALE_MIN = 0.5,
   SCALE_MAX = 2,
@@ -315,7 +369,7 @@ export function adjacent(a: Cell, b: Cell) {
   return Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.z - b.z) === 1;
 }
 export function connected(cells: Cell[]): Set<string> {
-  const core = cells.find((c) => c.id === 'core');
+  const core = cells.find((c) => isCockpit(c.id)); // v0.1.24: any cockpit
   const seen = new Set<string>();
   if (!core) return seen;
   const queue = [core];
@@ -350,7 +404,7 @@ export const TOUCH_RULE = 'Every part must touch another block.';
  */
 export function buildCheck(cells: Cell[]): string | null {
   if (!cells.length) return 'Keep at least one block to build on.';
-  if (cells.filter((c) => c.id === 'core').length > 1) return 'A machine can only have one cockpit.';
+  if (cells.filter((c) => isCockpit(c.id)).length > 1) return 'A machine can only have one cockpit.';
   return shapeCheck(cells) || (groupFrom(cells, cells[0]).size !== cells.length ? TOUCH_RULE : null);
 }
 /** Grid bounds + one part per cell. */
@@ -376,7 +430,7 @@ function shapeCheck(cells: Cell[]): string | null {
 }
 /** Ready for battle: exactly one core, and every part connected to it. */
 export function validate(cells: Cell[]): string | null {
-  if (cells.filter((c) => c.id === 'core').length !== 1) return 'Add the cockpit: every machine needs exactly one.';
+  if (cells.filter((c) => isCockpit(c.id)).length !== 1) return 'Add the cockpit: every machine needs exactly one.';
   return shapeCheck(cells) || (connected(cells).size !== cells.length ? 'Every part must connect to the cockpit.' : null);
 }
 export function ready(cells: Cell[]): string | null {

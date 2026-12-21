@@ -1,10 +1,11 @@
 import * as T from 'three';
-import { BY_ID, CELL, cellScale, copyCells, key, SCALE_MAX, SCALE_MIN, SCALE_STEP, buildCheck, TOUCH_RULE, type Cell, type PartId } from './catalog';
+import { BY_ID, CELL, cellRot, cellScale, copyCells, key, packRot, SCALE_MAX, SCALE_MIN, SCALE_STEP, buildCheck, TOUCH_RULE, wheel, type Cell, type PartId } from './catalog';
 import { createPart, WHEELS } from './parts';
 import { BIG_WHEEL } from './household'; // ── parts ──
 
 /** v0.1.21: 'resize' = tap a part, then grow/shrink it with the − / + panel (like Blender's S key). */
-export type EditorMode = 'place' | 'replace' | 'move' | 'remove' | 'orbit' | 'resize';
+/** v0.1.24: 'rotate' = tap a part, then turn it with the Rotate panel (yaw around Y, tilt around Z). */
+export type EditorMode = 'place' | 'replace' | 'move' | 'remove' | 'orbit' | 'resize' | 'rotate';
 export type Point = Pick<Cell, 'x' | 'y' | 'z'>;
 export interface Hit {
   cell: Cell;
@@ -84,6 +85,39 @@ export function planResize(
   return { next, message: `${BY_ID[here.id].name}: ${size}×`, size };
 }
 /**
+ * v0.1.24 Rotate: plan turning the part at `at` by quarter turns — `yaw` around Y (it faces another way)
+ * and `tilt` around Z (nose up / down). The model, collision shape, weapon direction and cockpit seat all
+ * follow. Wheels and treads must keep their axle sideways (that's the only way they can roll), so they
+ * can be flipped end-for-end or tilted, but not turned a quarter around Y.
+ */
+export function planRotate(
+  cells: Cell[],
+  at: Point,
+  yaw: number,
+  tilt: number,
+  extra?: (next: Cell[]) => string | null,
+): { next: Cell[] | null; message: string } {
+  const here = cells.find((c) => same(c, at));
+  if (!here) return { next: null, message: 'Tap a part to rotate it.' };
+  const now = cellRot(here),
+    y = (((now.yaw + yaw) % 4) + 4) % 4,
+    t = (((now.tilt + tilt) % 4) + 4) % 4;
+  if (wheel(here.id) && y % 2 === 1)
+    return { next: null, message: `${BY_ID[here.id].name} must roll forward: its axle has to stay sideways.` };
+  const r = packRot(y, t);
+  const next = cells.map((c) => {
+    if (!same(c, at)) return { ...c };
+    const { r: _old, ...rest } = c;
+    return r === undefined ? rest : { ...rest, r }; // the normal way up is stored as "no r"
+  });
+  const issue = wheelTouch(next, at) || extra?.(next) || null;
+  if (issue) return { next: null, message: issue };
+  return { next, message: `${BY_ID[here.id].name}: ${ROT_LABEL(y, t)}` };
+}
+/** Short words for a rotation (shown in the panel and the toast). */
+export const ROT_LABEL = (yaw: number, tilt: number) =>
+  yaw === 0 && tilt === 0 ? 'normal' : [yaw ? `turned ${yaw * 90}°` : '', tilt ? `tilted ${tilt * 90}°` : ''].filter(Boolean).join(', ');
+/**
  * Plan putting `part` at an exact grid spot (used by the ghost: X/Y/Z nudges move `target`).
  *  place   → a new part at target (must be empty)
  *  move    → `source` moves to target
@@ -122,7 +156,7 @@ export function planAt(
     }
     if (next.some((c) => same(c, target))) return bad('This spot is taken.');
     // a moved part keeps its size (v0.1.21)
-    next.push({ x: target.x, y: target.y, z: target.z, id: part, ...(mode === 'move' && source?.s !== undefined ? { s: source.s } : {}) });
+    next.push({ x: target.x, y: target.y, z: target.z, id: part, ...(mode === 'move' && source?.s !== undefined ? { s: source.s } : {}), ...(mode === 'move' && source?.r !== undefined ? { r: source.r } : {}) }); // a moved part keeps its size and turn
   }
   const issue = buildCheck(next) || wheelTouch(next, target) || (mode === 'place' || mode === 'move' || mode === 'replace' ? extra?.(next) ?? null : null);
   if (issue) return bad(issue === TOUCH_RULE ? 'Not touching your machine here.' : issue);
@@ -179,7 +213,7 @@ export function editPlan(
     if (mode === 'move') next = next.filter((c) => !same(c, source!));
     if (next.some((c) => same(c, dest))) return bad('This cell is occupied.');
     // a moved part keeps its size (v0.1.21)
-    next.push({ x: dest.x, y: dest.y, z: dest.z, id: part, ...(mode === 'move' && source?.s !== undefined ? { s: source.s } : {}) });
+    next.push({ x: dest.x, y: dest.y, z: dest.z, id: part, ...(mode === 'move' && source?.s !== undefined ? { s: source.s } : {}), ...(mode === 'move' && source?.r !== undefined ? { r: source.r } : {}) }); // a moved part keeps its size and turn
   }
   const issue = buildCheck(next) || (mode !== 'remove' ? wheelTouch(next, dest) ?? extra?.(next) ?? null : null);
   if (issue) return bad(issue === TOUCH_RULE ? (mode === 'remove' ? 'Other parts hold on through this one. Remove those first.' : 'Not touching your machine here.') : issue);
@@ -590,7 +624,7 @@ export class WorkshopEditor {
       d.py = e.clientY;
       return;
     }
-    if (mode === 'orbit' || mode === 'resize' || this.pending) {
+    if (mode === 'orbit' || mode === 'resize' || mode === 'rotate' || this.pending) {
       this.hideGhost();
       return;
     }
@@ -626,8 +660,8 @@ export class WorkshopEditor {
       }
       return;
     }
-    if (mode === 'resize') {
-      // tap a part to pick it for resizing (tapping empty space clears the pick)
+    if (mode === 'resize' || mode === 'rotate') {
+      // tap a part to pick it for resizing / rotating (tapping empty space clears the pick)
       this.setSource(d.hit?.cell ?? null);
       this.hooks.picked?.(d.hit?.cell ?? null);
       return;
