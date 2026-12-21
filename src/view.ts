@@ -211,7 +211,7 @@ export class View {
     for (const c of cells) {
       const p = createPart(c.id);
       p.position.set(c.x * CELL, c.y * CELL, c.z * CELL);
-      p.scale.setScalar(cellScale(c)); // v0.1.21: resized parts show at their size
+      p.scale.multiplyScalar(cellScale(c)); // v0.1.22 fix: multiply — the model already carries the grid scale
       parts.add(p);
     }
     // The display machine never moves, so its ~7 meshes per part are merged into ONE mesh per material

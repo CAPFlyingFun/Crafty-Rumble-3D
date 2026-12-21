@@ -463,6 +463,9 @@ function creatures(def: EnvironmentDef, r: () => number) {
   if (def.creatures.ladybugs > 1) walkKinds.push("pillbug", "beetle");
   walkKinds.forEach((kind, i) => {
     const m = makeBug(kind, { length: WALK_LEN[kind], seed: i * 5 + 2 });
+    // v0.1.22: a calm walk. The Anthill Airways gait picks a stride of ~0.14 body lengths for a slow bug, which at
+    // our sizes stepped ~5×/s and bobbed ~10×/s (the "shaking"). 0.7 body lengths per step cycle ≈ 1 step/s.
+    m.stride = 0.7;
     group.add(m.root);
     walkers.push({ m, x: (r() - 0.5) * 20, dir: r() > 0.5 ? 1 : -1, z: 1.78 + r() * 0.12, ph: r() * 6, speed: kind === "beetle" ? 0.16 : kind === "pillbug" ? 0.12 : 0.22,
       y: NaN, pitch: 0, turnAt: 8 + r() * 20 });
@@ -544,6 +547,9 @@ function creatures(def: EnvironmentDef, r: () => number) {
         b.m.root.rotation.y = b.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
         b.m.root.rotateX(-b.pitch * b.dir);
         animateCreature(b.m, dt, b.speed);
+        // v0.1.22: soften the body bob (the shared gait bobs a fixed 0.04, big on a tiny ladybug)
+        const bob = b.m.bob, baseY = bob.userData.baseY as number | undefined;
+        if (baseY !== undefined) bob.position.y = baseY + (bob.position.y - baseY) * 0.3;
       }
       // motes: drift with the wind, bob gently, wrap around the camera's view
       if (dots.visible) {

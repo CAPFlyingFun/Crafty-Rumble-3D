@@ -291,7 +291,9 @@ export class Rover {
         max = p.hp * (1 + 0.22 * ((levels[p.id] || 1) - 1)) * scaleHp(size);
       const lvl = levels[p.id] || 1; // v0.1.21: the ram's look and shapes follow its level (1 pick per level)
       const mesh = createPart(cell.id, lvl);
-      mesh.scale.setScalar(size); // v0.1.21: the model grows/shrinks around its own centre
+      // v0.1.22 fix: MULTIPLY. The model already carries the grid scale (CELL); setting it to `size` made every
+      // 1× part draw 1/CELL ≈ 1.8× too big (big wheels sinking into the ground, outlines smaller than the model).
+      mesh.scale.multiplyScalar(size);
       if (face < 0) mesh.rotation.y = Math.PI; // the rival faces left
       if (face < 0 && wheel(cell.id)) {
         // rival wheels get blue paint instead of red
