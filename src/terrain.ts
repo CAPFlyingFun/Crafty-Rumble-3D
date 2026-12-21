@@ -60,6 +60,8 @@ export class Terrain {
   bodies: R.Collider[] = [];
   group = new T.Group();
   dirtHits = 0;
+  /** v0.1.26 ant farm: z of the front soil face (where the ant colony's tunnels are drawn). */
+  soilFaceZ = 2;
   /** The end-barrier crate groups (the hills arena lifts them onto its ground). */
   crates: T.Group[] = [];
   /** The dirt track's top + groove walls (rebuilt only when a scuff changes it). */

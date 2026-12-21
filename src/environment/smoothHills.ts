@@ -82,6 +82,8 @@ const DIG_NEAR = 0.25;
 const LIP_ROUND = 0.07;
 
 export class SmoothHillsTerrain extends Terrain {
+  /** v0.1.26: the meshed front face sits half a grid row in from ZF (the ant colony draws on it). */
+  override soilFaceZ = ZF - DZ * 0.5;
   /** Current ground height at each grid sample, H[i * (NZ + 1) + k] (i along x, k along z). */
   H = new Float32Array((NX + 1) * (NZ + 1));
   /** The height each sample started at (craters are measured from it). */

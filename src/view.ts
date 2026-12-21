@@ -16,6 +16,7 @@ import { Atmosphere } from './atmosphere';
 import { playFx } from './audio/sound';
 import { CombatFX } from './fx/combatFx';
 import { WearFX } from './fx/wearFx';
+import { AntFarm } from './environment/antFarm'; // v0.1.26 ant farm life
 // ── end weapons ──
 // ── env: backyard environment (ground, props, grass, creatures) ──
 import { buildBackdrop, buildHomeDiorama, type Backdrop } from './environment/backyard';
@@ -67,6 +68,8 @@ export class View {
   mode: 'workshop' | 'arena' | 'home' = 'workshop';
   // ── env ──
   backdrop: Backdrop | null = null;
+  /** v0.1.26: the ant colony living in the soil face (an independent little simulation; reads the battle, never changes it) */
+  ants = new AntFarm();
   diorama: Backdrop | null = null;
   // ── end env ──
   match: Match | null = null;
@@ -142,6 +145,7 @@ export class View {
     // ── weapons ──
     this.scene.add(this.fx.group);
     this.scene.add(this.wear.group);
+    this.scene.add(this.ants.group); // v0.1.26 ant farm
     // ── end weapons ──
     this.buildWork();
     this.buildEnv();
@@ -165,6 +169,7 @@ export class View {
     // other systems' detail follows the preset (lead: wire more here, or have them use perf.onQualityChange)
     this.fx.setQuality(q.particles); // weapons: particles per effect + pool cap (0.3..1)
     this.wear.setQuality(q.particles); // v0.1.19: fewer wear bits on lower tiers
+    this.ants.setQuality(q.level); // v0.1.26: 40 / 24 / 10 ants
     this.atmosphere.setQuality(q.level === 'medium' ? 'med' : q.level); // sky: cloud octaves, rain/motes
     this.shadowDirty = true;
   }
@@ -325,6 +330,7 @@ export class View {
       this.chaseReady = false;
       this.lastGap = Math.abs(match.player.x - match.enemy.x);
       this.atmosphere.startBattle(); // ── sky: each battle gets its own weather ──
+      this.ants.attach((x) => match.terrain.surfaceHeight(x), match.terrain.soilFaceZ); // v0.1.26: a colony in this arena's soil
       this.setMode('arena');
     } else this.setMode('workshop');
   }
@@ -492,8 +498,11 @@ export class View {
     } else half = 3;
     // ── weapons: combat effects + light screen shake (arena only) ──
     this.fx.group.visible = this.mode === 'arena';
+    this.ants.group.visible = this.mode === 'arena';
     if (this.mode === 'arena') {
       // (fx quality is set from the preset in setQuality(), ui)
+      // v0.1.26 ant farm: the ants hear this frame's hits/crashes/digs and see the machines (read only), then walk
+      if (this.match) this.ants.update(dt, this.camX, half * aspect, this.match.fx, [this.match.player.x, this.match.enemy.x]);
       if (this.match) playFx(this.match.fx); // lead v0.1.15: the same notes make the sounds (before the sparks empty the list)
       this.wear.update(dt, this.match); // v0.1.19: material wear looks (reads hp, never touches physics)
       const bufH = this.renderer.getDrawingBufferSize(this.bufSize).y;
