@@ -44,6 +44,7 @@ import {
   SLAM_MIN_SPEED,
   SLAM_BOND_FACTOR,
   WEAR_BACK,
+  JOINT_FLOOR,
   WEAPON_GUARD,
 } from "./combat";
 // ── weapons: weapon behaviours + effect events (v0.1.11) ──
@@ -52,7 +53,7 @@ import { pushFx, type FxEvent } from "./fx/events";
 import { hitLuck, luck } from "./weapons/luck";
 // ── end weapons ──
 import { think } from "./ai";
-import { toughness, wearSplit } from "./materials";
+import { toughness, wearSplit, jointGlue } from "./materials";
 export const MATCH_SECONDS = 120,
   STEP = 1 / 60;
 export interface Input {
@@ -80,6 +81,12 @@ interface Live {
   swing?: number;
   /** Weapons (v0.1.11): a beam's own wobble phase (picked by luck, so two beams never sweep in step). */
   phase?: number;
+  /**
+   * Joints (v0.1.20): how well this part is still held on, 0..1 = its STRONGEST unbroken joint's
+   * strength left (it falls off when every joint path to the core is gone). The view can show a loose
+   * part wobbling or cracking at its seam. The core is always 1.
+   */
+  jointHealth?: number;
 }
 // ── weapons: things in flight and beams (v0.1.11) ──
 /** A projectile (rubber band) in flight. Simple custom motion: no physics body, a ray each step. */
@@ -804,9 +811,34 @@ export class Match {
         }
         max *= 1 + Math.min(1, bonus);
         // ── end parts ──
+        // ── joints (v0.1.20): real materials. The joint is only as good as the WEAKER material's
+        // grip (materials.ts glue): steel and wood hold well, sugar/cardboard/foam hold poorly. ──
+        max *= jointGlue(a.cell.id, b.cell.id);
         list.push({ a, b, hp: max, max });
       }
     this.bonds.set(rover, list);
+    this.updateJointHealth(rover);
+  }
+  /**
+   * Joints (v0.1.20): refresh every part's `jointHealth` (its strongest unbroken joint, 0..1).
+   * A machine has at most ~40 joints, so a full pass is cheap; it only runs when something changes.
+   */
+  updateJointHealth(rover: Rover) {
+    const best = new Map<Live, number>();
+    for (const k of this.bonds.get(rover) || []) {
+      if (!(k.hp > 0 && k.a.active && k.b.active)) continue;
+      const f = k.hp / k.max;
+      for (const p of [k.a, k.b]) best.set(p, Math.max(best.get(p) ?? 0, f));
+    }
+    for (const p of rover.parts) p.jointHealth = p === rover.core ? 1 : p.active ? (best.get(p) ?? 0) : 0;
+  }
+  /**
+   * Joints (v0.1.20): a hurt part can't grip as hard. Cap each of its joints at
+   * JOINT_FLOOR + (1 − JOINT_FLOOR) × (its health). Never snaps a joint by itself (floor > 0).
+   */
+  weakenJoints(rover: Rover, part: Live) {
+    const grip = JOINT_FLOOR + (1 - JOINT_FLOOR) * (part.hp / part.max);
+    for (const k of this.bondsOf(rover, part)) k.hp = Math.min(k.hp, k.max * grip);
   }
   /** Unbroken bonds of one part (to parts still on the machine). */
   bondsOf(rover: Rover, part: Live) {
@@ -839,6 +871,7 @@ export class Match {
     if (!rover.core.active) return;
     const ok = this.attached(rover);
     for (const p of rover.active) if (!ok.has(p)) this.detach(rover, p);
+    this.updateJointHealth(rover);
   }
   /**
    * Shake a part: `amount` of stress is shared between its unbroken bonds (more bonds = each takes less,
@@ -854,6 +887,7 @@ export class Match {
       if (k.hp === 0) snapped = true;
     }
     if (snapped) this.dropLoose(rover);
+    else this.updateJointHealth(rover);
   }
   /**
    * Hurt one part. `dmg` is the raw damage; the part's defense blocks its share first
@@ -903,7 +937,12 @@ export class Match {
         d.time = Math.min(d.time, BREAK_TIME);
       }
       this.dropLoose(rover);
-    } else if (bondStress > 0) this.stress(rover, part, bondStress);
+    } else {
+      // joints (v0.1.20): the hurt part's joints can't hold as hard any more
+      this.weakenJoints(rover, part);
+      if (bondStress > 0) this.stress(rover, part, bondStress);
+      else this.updateJointHealth(rover);
+    }
     return real;
   }
 

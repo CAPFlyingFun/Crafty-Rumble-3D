@@ -141,3 +141,14 @@ export function wearSplit(toolId: PartId, targetId: PartId) {
   const k = Math.min(1, Math.max(0, (Math.log2(r) + 1) / 2)); // 0 at r ≤ ½, 0.5 at r = 1, 1 at r ≥ 2
   return { target: k, tool: 1 - k };
 }
+
+/**
+ * Joint glue (v0.1.20): how well a material HOLDS onto its neighbour (glue, screws and tape bite into it).
+ * Pine = 1. Strong materials hold better (steel up to 1.3×); crumbly or squishy ones (sugar, cardboard,
+ * cork, foam) hold worse (down to 0.6×). A joint between two parts uses the WEAKER side's glue: a steel
+ * drill glued to cardboard is only as well-held as the cardboard lets it be.
+ */
+export function glue(id: PartId) {
+  return Math.min(1.3, Math.max(0.6, Math.pow(materialOf(id).strength / 70, 0.2)));
+}
+export const jointGlue = (a: PartId, b: PartId) => Math.min(glue(a), glue(b));
