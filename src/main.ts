@@ -349,6 +349,7 @@ let sizePicker=false;
 let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.24',['Six cockpits: Starter, Matchbox cab, Bottle-cap bubble, Wedge windshield, Thimble pod, Toy-plane canopy — each built from its real material, with real windows','Rotate tool in the Workshop: turn and tilt any part (model, hitbox and seat follow)','Some rivals now drive the new cockpits']],
  ['v0.1.23',['The core is now the Cockpit: move, swap or remove it like any block (put it back from Frame); parts just need to touch','Undo / Redo buttons in the Workshop','Size tool: − / + preview, ✓ Set keeps it and closes, ✕ puts the old size back']],
  ['v0.1.22',['Fixed: parts were drawn too big (wheels looked oversized and sank into the ground)','Bugs crawl now: legs step in a tripod gait while the body stays level (no more shaking)']],
  ['v0.1.21',['Resize parts in the Workshop: Size tool, 0.5× to 2× (bigger = heavier and sturdier; big wheels climb ridges)','Toothpick ram: 1 pick per level, 5 ATK each, up to 10 picks','Toothpicks scratch the dirt, and every pick has a collision outline','Ant-farm ground: soil fills the screen when the camera pulls back','Walking bugs no longer jitter in place']],
