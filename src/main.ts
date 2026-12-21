@@ -18,10 +18,10 @@ import {TROPHY_NEED,migrateProgress,applyMatch,ensureDaily,openChest,PRACTICE_CO
 import {chestSlots,sheetHTML,resultRows,missionsReady,badge,powerTag,type Sheet} from './progress-ui';
 // ── end ai ──
 import type { HitMark } from './combat';
-import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,buildCheck,ready,copyCells,rank,stats,reward,fresh,partStats,ramPicks,cellScale,scaleMass,scaleHp,SCALE_MIN,SCALE_MAX,SCALE_STEP} from './catalog';
-import {partLevels} from './parts';
+import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,buildCheck,ready,copyCells,rank,stats,reward,fresh,partStats,ramPicks,cellScale,scaleMass,scaleHp,SCALE_MIN,SCALE_MAX,SCALE_STEP,cellRot,isCockpit} from './catalog';
+import {partLevels,createPart,rotQuat,cellSeat} from './parts';
 import {View} from './view';
-import {WorkshopEditor,planResize,type EditorMode} from './editor';
+import {WorkshopEditor,planResize,planRotate,ROT_LABEL,type EditorMode} from './editor';
 import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
 // ── env: experimental hills arena toggle ──
@@ -282,9 +282,9 @@ function upgradeCard(id:PartId){const p=BY_ID[id],lv=save.levels[id]||1,max=lv>=
  ${row('Health',fmt(p.hp*hpScale(lv)),fmt(p.hp*hpScale(lv+1)))}${row('Holding',fmt(partStats(id,lv).hold),fmt(partStats(id,Math.min(10,lv+1)).hold))}${kl!=='MASS'?row(kl,kv,kn):''}
  <button class="btn ${ok?'green':'dark'} lil" data-upgrade="${id}" ${ok?'':'disabled'}>${max?'Max level':`Upgrade · ${ICON.coin}${fmt(cost)}`}</button></section></div>`}
 // ── end ui ──
-function editorButtons(){const tools:[EditorMode,string][]=save.build==='Fixed'?[['replace','Replace'],['resize','Size']]:[['place','Attach'],['move','Move'],['remove','Remove'],['replace','Replace'],['resize','Size']];
+function editorButtons(){const tools:[EditorMode,string][]=save.build==='Fixed'?[['replace','Replace'],['resize','Size'],['rotate','Rotate']]:[['place','Attach'],['move','Move'],['remove','Remove'],['replace','Replace'],['resize','Size'],['rotate','Rotate']];
  return `<div class="seg">${tools.map(([id,n])=>`<button data-edit="${id}" class="${editMode===id?'active':''}" aria-pressed="${editMode===id}">${n}</button>`).join('')}</div>`}
-function editorHint(){return editMode==='resize'?'Tap a part, then − / + to resize it (0.5× to 2×).':editMode==='move'?'Drag a block onto another face.':editMode==='remove'?'Tap a block to remove it.':editMode==='replace'?'Drag a part onto a block to swap it.':'Drag a part onto your machine.'}
+function editorHint(){return editMode==='rotate'?'Tap a part, then turn or tilt it.':editMode==='resize'?'Tap a part, then − / + to resize it (0.5× to 2×).':editMode==='move'?'Drag a block onto another face.':editMode==='remove'?'Tap a block to remove it.':editMode==='replace'?'Drag a part onto a block to swap it.':'Drag a part onto your machine.'}
 // Ghost panel: after you drop or tap a part it waits as a see-through ghost. Nudge it one block at a
 // time with the X / Y / Z buttons (colours match the arrows on the ghost, like Blender), then ✓ Place or ✕.
 // Keyboard: ←/→ = X, ↑/↓ = Y, Q/E = Z, Enter = place, Esc = cancel.
@@ -307,21 +307,36 @@ function sizeOpen(cell:Cell|null){sizeFinish(true);sizeAt=cell?{x:cell.x,y:cell.
 function sizeFinish(keep:boolean){const start=sizeStart;sizeStart=null;if(!start)return;
  const changed=JSON.stringify(start)!==JSON.stringify(blueprint());if(!changed)return;
  if(keep){undoStack.push(start);if(undoStack.length>UNDO_MAX)undoStack.shift();redoStack=[]}else setCells(start,false)}
-function sizeClose(keep:boolean){sizeFinish(keep);sizeAt=null;editor?.highlight(null);syncGhostPanel();render();if(keep)toast('Size set')}
-function ghostPanel(){if(editMode==='resize'&&!editor?.pending)return sizePanel();const p=editor?.pending;if(!p)return '';const ok=!!p.plan.next,rm=p.mode==='remove',lacking=!ok&&p.plan.message.includes('Shop');
+function sizeClose(keep:boolean){const was=editMode;sizeFinish(keep);sizeAt=null;editor?.highlight(null);syncGhostPanel();render();if(keep)toast(was==='rotate'?'Rotation set':'Size set')}
+// ── v0.1.24 Rotate tool: tap a part, then turn it a quarter around Y (it faces another way) or tilt it
+// around Z (nose up / down). Works like Size: the buttons PREVIEW, ✓ Set keeps it (one undo step), ✕ puts it back.
+// The model, its hitbox, a weapon's aim and a cockpit's first-person seat all turn with it.
+/** Is a part-picking tool (Size / Rotate) showing its panel? */
+const pickPanel=()=>(editMode==='resize'||editMode==='rotate')&&!!sizeCell();
+function rotatePanel(){const c=sizeCell();if(!c)return '';const {yaw,tilt}=cellRot(c);
+ return `<div class="size-title"><b>${text(BY_ID[c.id].name)}</b></div>
+ <div class="nudge-row y"><button data-act="rotYawL" aria-label="Turn left">⟲</button><b>Turn</b><button data-act="rotYawR" aria-label="Turn right">⟳</button></div>
+ <div class="nudge-row x"><button data-act="rotTiltD" aria-label="Tilt nose down">▼</button><b>Tilt</b><button data-act="rotTiltU" aria-label="Tilt nose up">▲</button></div>
+ <div class="ghost-msg ok">${text(ROT_LABEL(yaw,tilt))}</div>
+ <div class="ghost-actions"><button class="btn dark small" data-act="sizeCancel" aria-label="Cancel">✕</button><button class="btn dark small" data-act="rotReset" ${yaw||tilt?'':'disabled'} aria-label="Normal way up">0°</button><button class="btn green small" data-act="sizeSet" aria-label="Set rotation">✓ Set</button></div>`}
+function rotateBy(yaw:number,tilt:number,reset=false){const c=sizeCell();if(!c)return;const now=cellRot(c);
+ const plan=reset?planRotate(blueprint(),c,-now.yaw,-now.tilt,next=>classIssue(next)):planRotate(blueprint(),c,yaw,tilt,next=>classIssue(next));
+ if(!plan.next){toast(plan.message);return}
+ setCells(plan.next,false);editor?.highlight(sizeCell());syncGhostPanel();toast(plan.message)} // a preview, like Size
+function ghostPanel(){if(editMode==='resize'&&!editor?.pending)return sizePanel();if(editMode==='rotate'&&!editor?.pending)return rotatePanel();const p=editor?.pending;if(!p)return '';const ok=!!p.plan.next,rm=p.mode==='remove',lacking=!ok&&p.plan.message.includes('Shop');
  const row=(axis:'x'|'y'|'z',minus:string,plus:string)=>`<div class="nudge-row ${axis}"><button data-nudge="${axis},-1" aria-label="${axis.toUpperCase()} minus">${minus}</button><b>${axis.toUpperCase()}</b><button data-nudge="${axis},1" aria-label="${axis.toUpperCase()} plus">${plus}</button></div>`;
  const label=rm?'✓ Remove':p.mode==='replace'?'✓ Swap':p.mode==='move'?'✓ Move':'✓ Place';
  return `${rm?'':row('x','◀','▶')+row('y','▼','▲')+row('z','↙','↗')}
  <div class="ghost-msg ${ok?(rm?'warn':'ok'):'bad'}">${text(p.plan.message)}</div>
  ${lacking&&!sandbox?`<button class="btn yellow small shop-link" data-page="shop">Go to Shop</button>`:''}
  <div class="ghost-actions"><button class="btn dark small" data-act="ghostCancel" aria-label="Cancel">✕</button><button class="btn ${rm?'red':'green'} small" data-act="ghostPlace" ${ok?'':'disabled'}>${label}</button></div>`}
-function syncGhostPanel(){const el=$('ghostPanel');if(el){el.innerHTML=ghostPanel();el.classList.toggle('on',!!editor?.pending||(editMode==='resize'&&!!sizeCell()))}frameInsets()}
+function syncGhostPanel(){const el=$('ghostPanel');if(el){el.innerHTML=ghostPanel();el.classList.toggle('on',!!editor?.pending||pickPanel())}frameInsets()}
 // ── ui: tell the 3D view which edges of the canvas are covered by buttons/panels, so the Workshop and
 // home camera frames the machine in the free space (long builds never sit under a panel) ──
 function frameInsets(){if(!view||!canvas.isConnected)return;const c=canvas.getBoundingClientRect();if(!c.width)return;
  const box=(sel:string)=>{const e=document.querySelector(sel);if(!e)return null;const r=e.getBoundingClientRect();return r.width&&r.height?r:null};
  let l=0,t=0,r=0,b=0;
- if(page==='garage'){const tools=box('.view-tools'),giz=box('.gizmo'),bar=box('.build-bar'),ghost=editor?.pending||(editMode==='resize'&&sizeCell())?box('.ghost-panel'):null;
+ if(page==='garage'){const tools=box('.view-tools'),giz=box('.gizmo'),bar=box('.build-bar'),ghost=editor?.pending||pickPanel()?box('.ghost-panel'):null;
   r=Math.max(0,c.right-Math.min(tools?.left??c.right,giz?.left??c.right));b=bar?c.bottom-bar.top+6:0;l=ghost?ghost.right-c.left+4:0;t=8}
  else if(page==='home'){const lc=box('.left-col'),rc=box('.right-col'),tb=box('.home .topbar'),bb=box('.bottom-bar');
   l=lc?lc.right-c.left:0;r=rc?c.right-rc.left:0;t=tb?tb.bottom-c.top:0;b=bb?c.bottom-bb.top:0}
@@ -425,7 +440,7 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
   ${fpsBadge()}
   <div class="bp-tools">${sizeChip()}<button class="btn dark small" data-act="resetBlueprint">Reset</button>${save.build==='Free'?'<button class="btn dark small" data-act="clear">Cockpit only</button>':''}</div>
   <div class="gizmo" id="gizmo" aria-label="View axes: tap X, Y or Z to look along it"></div>
-  <div class="ghost-panel ${editor?.pending||(editMode==='resize'&&sizeCell())?'on':''}" id="ghostPanel">${ghostPanel()}</div>
+  <div class="ghost-panel ${editor?.pending||pickPanel()?'on':''}" id="ghostPanel">${ghostPanel()}</div>
   <div class="build-bar">
    ${editorButtons()}
    <div class="hint" id="editorHint" aria-live="polite">${ready(blueprint())?text(ready(blueprint())!):editorHint()}</div>
@@ -648,6 +663,11 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
  if(d.act==='sizeUp'){resizeBy(1);return} // v0.1.21 resize
  if(d.act==='sizeDown'){resizeBy(-1);return}
  if(d.act==='sizeReset'){resizeBy(0,1);return}
+ if(d.act==='rotYawL'){rotateBy(-1,0);return} // v0.1.24 Rotate tool previews
+ if(d.act==='rotYawR'){rotateBy(1,0);return}
+ if(d.act==='rotTiltU'){rotateBy(0,1);return}
+ if(d.act==='rotTiltD'){rotateBy(0,-1);return}
+ if(d.act==='rotReset'){rotateBy(0,0,true);return}
  if(d.act==='sizeSet'){sizeClose(true);return} // v0.1.23: ✓ Set keeps the size and closes
  if(d.act==='sizeCancel'){sizeClose(false);return} // ✕ puts the old size back
  if(d.act==='undo'){undo();return}
@@ -687,7 +707,7 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
   case'rotate':if(view)view.yaw+=Math.PI/4;editor?.hideGhost();break;
   case'homeView':if(view){view.yaw=.75;view.pitch=.46;view.zoom=1}editor?.hideGhost();break;
   case'resetBlueprint':setCells(copyCells(STARTER));render();break;
-  case'clear':setCells([{id:'core',x:0,y:0,z:0}]);render();break;
+  case'clear':{const cp=blueprint().find(c=>isCockpit(c.id));setCells([{id:cp?.id??'core',x:0,y:0,z:0,...(cp?.s!==undefined?{s:cp.s}:{}),...(cp?.r!==undefined?{r:cp.r}:{})}]);render();break} // v0.1.24: keep whichever cockpit you have
   case'start':start();break;
   case'test':start(true);break;
   case'practice':leave('home');start(false,true);break;   // ── ai: practice battle (home + results) ──
@@ -872,7 +892,7 @@ async function init(){
    zoom:factor=>{if(view)view.zoom=Math.max(.45,Math.min(2.3,view.zoom*factor))},active:()=>page==='garage'&&!settings});
   view.setBlueprint(blueprint());
   // ── ui: QA hook — open the game with ?debug to read draw calls etc. from the console (window.__cr.view.renderer.info)
-  if(/[?&]debug\b/.test(location.search))(window as unknown as {__cr:unknown}).__cr={view,averageFps};
+  if(/[?&]debug\b/.test(location.search))(window as unknown as {__cr:unknown}).__cr={view,averageFps,createPart,rotQuat,cellSeat}; // v0.1.24: + part models/seats for cockpit QA
   // ── end ui ──
  }
  catch(e){webGLError='WebGL could not start on this device. Try Safari or Chrome with hardware acceleration.';console.error(e);loading.finish()}

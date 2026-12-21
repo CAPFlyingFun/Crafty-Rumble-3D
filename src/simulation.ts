@@ -19,8 +19,9 @@ import {
   ramPicks,
   isMotor, // ── parts ──
   isBattery, // ── parts ──
+  isCockpit, // v0.1.24
 } from "./catalog";
-import { createPart, TOOLS, WHEELS } from "./parts";
+import { createPart, rotQuat, TOOLS, WHEELS } from "./parts";
 import { Terrain, seed } from "./terrain";
 // ── env: experimental hills arena (opt-in in Settings; flat arena otherwise) ──
 import { createTerrain } from "./environment/hills";
@@ -124,6 +125,8 @@ interface Debris {
   /** Destroyed parts (HP 0) crumble: they shrink away over BREAK_TIME s instead of lying around. */
   shrink?: number;
   scale?: number;
+  /** v0.1.24: the part's own turn on the machine (rotation / rival facing), kept while it falls */
+  turn?: T.Quaternion;
 }
 /** How long a destroyed part takes to crumble away. */
 const BREAK_TIME = 0.45;
@@ -294,7 +297,9 @@ export class Rover {
       // v0.1.22 fix: MULTIPLY. The model already carries the grid scale (CELL); setting it to `size` made every
       // 1× part draw 1/CELL ≈ 1.8× too big (big wheels sinking into the ground, outlines smaller than the model).
       mesh.scale.multiplyScalar(size);
-      if (face < 0) mesh.rotation.y = Math.PI; // the rival faces left
+      // v0.1.24: the part's Rotate-tool turn, and the rival faces left (an extra 180° around Y)
+      mesh.quaternion.copy(rotQuat(cell, face));
+      const turnR = cell.r ?? 0;
       if (face < 0 && wheel(cell.id)) {
         // rival wheels get blue paint instead of red
         mesh.traverse((o) => {
@@ -327,7 +332,7 @@ export class Rover {
             .setCcdEnabled(true),
         );
         const col = world.createCollider(
-          partCollider(cell.id, face, { x: 0, y: 0, z: 0 }, lvl, size)
+          partCollider(cell.id, face, { x: 0, y: 0, z: 0 }, lvl, size, turnR)
             .setDensity(p.mass * WHEEL_DENSITY)
             .setFriction(grip) // wheel friction = the wheel's Grip stat
             .setRestitution(p.bounce ?? 0.05), // ── parts: bouncy parts
@@ -343,7 +348,7 @@ export class Rover {
         joint.setContactsEnabled(false); // the wheel and its own chassis never bump each other
         const holder = new T.Group();
         holder.add(mesh);
-        const outline = partOutline(cell.id, face, { x: 0, y: 0, z: 0 }, lvl, size);
+        const outline = partOutline(cell.id, face, { x: 0, y: 0, z: 0 }, lvl, size, turnR);
         holder.add(outline);
         this.root.add(holder);
         this.parts.push({
@@ -363,7 +368,7 @@ export class Rover {
         mesh.position.set(at.x, at.y, at.z);
         this.chassis.add(mesh);
         // lead (v0.1.12): weapons get one collider per piece; the first is the part's main collider
-        const descs = partColliders(cell.id, face, at, lvl, size);
+        const descs = partColliders(cell.id, face, at, lvl, size, turnR);
         const all = descs.map((d) => world.createCollider(
           d
             .setDensity(p.mass * 4)
@@ -376,7 +381,7 @@ export class Rover {
           this.body,
         ));
         const col = all[0];
-        const outline = partOutline(cell.id, face, at, lvl, size);
+        const outline = partOutline(cell.id, face, at, lvl, size, turnR);
         this.chassis.add(outline);
         this.parts.push({
           cell,
@@ -398,7 +403,7 @@ export class Rover {
     this.energy = this.maxEnergy;
   }
   get core() {
-    return this.parts.find((p) => p.cell.id === "core")!;
+    return this.parts.find((p) => isCockpit(p.cell.id))!; // v0.1.24: whichever cockpit this machine has
   }
   get x() {
     return this.body.translation().x;
@@ -788,14 +793,15 @@ export class Match {
     );
     this.world.createCollider(
       // a broken-off part keeps its real (resized) shape
-      partCollider(part.cell.id, rover.facing, { x: 0, y: 0, z: 0 }, (this.levels.get(rover) || {})[part.cell.id] || 1, cellScale(part.cell))
+      partCollider(part.cell.id, rover.facing, { x: 0, y: 0, z: 0 }, (this.levels.get(rover) || {})[part.cell.id] || 1, cellScale(part.cell), part.cell.r ?? 0)
         .setDensity(0.4)
         .setRestitution(0.2)
         .setCollisionGroups(DEBRIS_GROUPS),
       b,
     );
     /* debris keeps its real shape too */ this.scene.add(part.mesh);
-    this.debris.push({ body: b, mesh: part.mesh, time: 7 });
+    // v0.1.24: remember the part's own turn (Rotate tool / rival facing) so the falling model keeps it
+    this.debris.push({ body: b, mesh: part.mesh, time: 7, turn: part.mesh.quaternion.clone() });
     // Anything that was only held on through this part (e.g. its wheels) is dropped by dropLoose(),
     // which damage() and stress() call right after a detach.
   }
@@ -899,7 +905,7 @@ export class Match {
    * so a well-braced part holds on longer). A bond at 0 snaps; then loose parts fall off.
    */
   stress(rover: Rover, part: Live, amount: number) {
-    if (!part.active || part.cell.id === "core" || !(amount > 0)) return;
+    if (!part.active || isCockpit(part.cell.id) || !(amount > 0)) return;
     const mine = this.bondsOf(rover, part);
     if (!mine.length) return;
     let snapped = false;
@@ -948,7 +954,7 @@ export class Match {
     // ── end weapons ──
     // fill the part in with red as it gets hurt
     tintPart(part.mesh, 1 - part.hp / part.max);
-    if (part.hp === 0 && part.cell.id !== "core") {
+    if (part.hp === 0 && !isCockpit(part.cell.id)) {
       // destroyed: it breaks away (crumbling, see moveDebris), and anything only held on through it falls too
       this.detach(rover, part);
       const d = this.debris[this.debris.length - 1];
@@ -998,12 +1004,17 @@ export class Match {
     const notMine = (c: R.Collider) =>
       this.owner.get(c.handle)?.rover !== attacker;
     /** Where a ray offset (cell units, for a machine facing +x) sits in the world, for this weapon part. */
+    // v0.1.24: a rotated / resized weapon's points turn and grow with it (Rotate + Size tools)
     const worldPoint = (tool: Live, from: [number, number, number]) =>
-      new T.Vector3(from[0] * attacker.facing, from[1], from[2] * attacker.facing)
+      new T.Vector3(...from)
+        .multiplyScalar(cellScale(tool.cell))
+        .applyQuaternion(rotQuat(tool.cell, attacker.facing))
         .multiplyScalar(CELL)
         .add(tool.mesh.position)
         .applyQuaternion(turn)
         .add(at);
+    /** Which way this weapon points in the world (its own +x after its rotation, then the machine's turn). */
+    const aimOf = (tool: Live) => new T.Vector3(1, 0, 0).applyQuaternion(rotQuat(tool.cell, attacker.facing)).applyQuaternion(turn);
     for (const tool of attacker.active) {
       const spec = TOOLS[tool.cell.id],
         w = WEAPONS[tool.cell.id],
@@ -1086,10 +1097,11 @@ export class Match {
       if (w.digs || picksDig) {
         const r = spec.rays[0],
           origin = worldPoint(tool, r.from),
-          hit = this.world.castRay(new R.Ray(origin, forward), (r.length + RAY_SLACK) * CELL, true,
+          aim = aimOf(tool), // v0.1.24: a drill turned to point down digs straight down
+          hit = this.world.castRay(new R.Ray(origin, aim), (r.length + RAY_SLACK) * CELL * cellScale(tool.cell), true,
             undefined, undefined, undefined, attacker.body, notMine);
         if (hit && !this.owner.get(hit.collider.handle) && this.terrain.bodies.includes(hit.collider))
-          ground = origin.clone().addScaledVector(forward, hit.timeOfImpact);
+          ground = origin.clone().addScaledVector(aim, hit.timeOfImpact);
       }
       if (picksDig && !ground) {
         // the lowest toothpick's tip (cell units, as drawn in parts.ts) dragging along the dirt or a bump
@@ -1463,6 +1475,7 @@ export class Match {
           q = d.body.rotation();
         d.mesh.position.set(a.x, a.y, a.z);
         d.mesh.quaternion.set(q.x, q.y, q.z, q.w);
+        if (d.turn) d.mesh.quaternion.multiply(d.turn); // body turn × the part's own turn (its collider has it too)
         if (d.shrink !== undefined) {
           // crumble: a quick pop bigger, then shrink to nothing
           d.shrink -= dt;

@@ -17,8 +17,8 @@
 import * as R from '@dimforge/rapier3d-compat';
 import * as T from 'three';
 import {ConvexGeometry} from 'three/addons/geometries/ConvexGeometry.js';
-import {CELL,type PartId} from './catalog';
-import {createPart,lookKey,WHEELS} from './parts';
+import {CELL,isCockpit,type PartId} from './catalog';
+import {createPart,lookKey,rotQuat,WHEELS} from './parts';
 
 /** Shared switch for the debug outlines (read every frame, so it works mid-battle). */
 export const collisionDebug={show:false};
@@ -49,6 +49,14 @@ function faced(points:Float32Array,face:number){if(face>0)return points;const p=
 /** v0.1.21 resize: grow/shrink a part's points around its own centre (s = 1 → the same points). */
 function sized(points:Float32Array,s:number){if(s===1)return points;const p=new Float32Array(points.length);for(let i=0;i<p.length;i++)p[i]=points[i]*s;return p}
 
+/**
+ * v0.1.24 rotation: turn a part's points by its Rotate-tool quarter turns (cell.r), around its own centre,
+ * BEFORE the rival mirror. r = 0 → the same points. (Wheels keep their round cylinder: the editor only
+ * allows wheel turns that keep the axle sideways, so the cylinder needs no change.)
+ */
+function turned(points:Float32Array,r:number){if(!r)return points;const q=rotQuat({r}),v=new T.Vector3(),p=new Float32Array(points.length);
+ for(let i=0;i<p.length;i+=3){v.set(points[i],points[i+1],points[i+2]).applyQuaternion(q);p[i]=v.x;p[i+1]=v.y;p[i+2]=v.z}return p}
+
 // Rapier cylinders stand upright (axis = Y). Wheels need the axis along Z (sideways), so tip them 90° around X.
 const SIDEWAYS={x:Math.SQRT1_2,y:0,z:0,w:Math.SQRT1_2};
 
@@ -56,11 +64,11 @@ const SIDEWAYS={x:Math.SQRT1_2,y:0,z:0,w:Math.SQRT1_2};
  * The collider for one part, placed at `offset` (the part's spot on the machine, in physics units).
  * Falls back to a cube only if a hull can't be built (shouldn't happen with the current models).
  */
-export function partCollider(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1):R.ColliderDesc{
+export function partCollider(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1,r=0):R.ColliderDesc{
  const wheel=WHEELS[id];
  // v0.1.21: a resized wheel is a bigger/smaller disc (radius AND width × s), so it really rolls taller
  if(wheel)return R.ColliderDesc.cylinder(wheel.halfWidth*CELL*s,wheel.radius*CELL*s).setRotation(SIDEWAYS).setTranslation(offset.x,offset.y,offset.z);
- const hull=R.ColliderDesc.convexHull(sized(faced(hullPoints(id,level),face),s));
+ const hull=R.ColliderDesc.convexHull(sized(faced(turned(hullPoints(id,level),r),face),s));
  return (hull??R.ColliderDesc.cuboid(CELL*.43*s,CELL*.43*s,CELL*.43*s)).setTranslation(offset.x,offset.y,offset.z);
 }
 
@@ -105,11 +113,11 @@ const split=(id:PartId,level?:number)=>PRONGED.has(id)&&piecePoints(id,level).le
  * All the colliders for one part (v0.1.12): wheels and most parts get one, weapons one per piece.
  * The first one is the part's main collider.
  */
-export function partColliders(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1):R.ColliderDesc[]{
- if(WHEELS[id]||!split(id,level))return [partCollider(id,face,offset,level,s)];
+export function partColliders(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1,r=0):R.ColliderDesc[]{
+ if(WHEELS[id]||!split(id,level))return [partCollider(id,face,offset,level,s,r)];
  const out:R.ColliderDesc[]=[];
- for(const pts of piecePoints(id,level)){const h=R.ColliderDesc.convexHull(sized(faced(pts,face),s));if(h)out.push(h.setTranslation(offset.x,offset.y,offset.z))}
- return out.length?out:[partCollider(id,face,offset,level,s)];
+ for(const pts of piecePoints(id,level)){const h=R.ColliderDesc.convexHull(sized(faced(turned(pts,r),face),s));if(h)out.push(h.setTranslation(offset.x,offset.y,offset.z))}
+ return out.length?out:[partCollider(id,face,offset,level,s,r)];
 }
 
 /** A piece much longer than it is wide (a toothpick, a fork prong). */
@@ -117,9 +125,9 @@ function thin(p:Float32Array){const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];
  for(let i=0;i<p.length;i+=3)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[i+k]);hi[k]=Math.max(hi[k],p[i+k])}
  const d=[0,1,2].map(k=>hi[k]-lo[k]).sort((a,b)=>a-b);return d[2]>d[1]*3}
 /** See-through outline of the same shape, for the debug view. Positioned like the collider. */
-export function partOutline(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1):T.LineSegments{
- const out=outlineAt1(id,face,offset,level);out.scale.setScalar(s);return out}   // v0.1.21: resized parts outline at their size
-function outlineAt1(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number):T.LineSegments{
+export function partOutline(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1,r=0):T.LineSegments{
+ const out=outlineAt1(id,face,offset,level,r);out.scale.setScalar(s);return out}   // v0.1.21: resized parts outline at their size
+function outlineAt1(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,r=0):T.LineSegments{
  const wheel=WHEELS[id];let geo:T.BufferGeometry;
  if(wheel){geo=new T.CylinderGeometry(wheel.radius*CELL,wheel.radius*CELL,wheel.halfWidth*2*CELL,20,1);geo.rotateX(Math.PI/2)}
  else{const hull=(p:Float32Array)=>{const vs:T.Vector3[]=[];for(let i=0;i<p.length;i+=3)vs.push(new T.Vector3(p[i],p[i+1],p[i+2]));return new ConvexGeometry(vs)};
@@ -127,12 +135,12 @@ function outlineAt1(id:PartId,face:number,offset:{x:number;y:number;z:number},le
    // v0.1.21 fix: a toothpick is a long, thin, round hull. Neighbouring faces along it meet at tiny angles
    // (< 20°), so the old 20° edge filter dropped every line along the pick and kept only the ring at its
    // back end, hidden inside the mount — the picks showed NO outline. Thin pieces now use a 1° filter.
-   const parts=piecePoints(id,level).map(p=>new T.EdgesGeometry(hull(faced(p,face)),thin(p)?1:20)),pos:number[]=[];
+   const parts=piecePoints(id,level).map(p=>new T.EdgesGeometry(hull(faced(turned(p,r),face)),thin(p)?1:20)),pos:number[]=[];
    for(const e of parts){const a=e.getAttribute('position');for(let i=0;i<a.count;i++)pos.push(a.getX(i),a.getY(i),a.getZ(i));e.dispose()}
    const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
    const lines=new T.LineSegments(g,new T.LineBasicMaterial({color:0x7fe06a,depthTest:false,transparent:true,opacity:.9}));
    lines.position.set(offset.x,offset.y,offset.z);lines.renderOrder=50;lines.visible=collisionDebug.show;return lines}
-  geo=hull(faced(hullPoints(id,level),face))}
- const lines=new T.LineSegments(new T.EdgesGeometry(geo,20),new T.LineBasicMaterial({color:id==='core'?0xffd866:0x7fe06a,depthTest:false,transparent:true,opacity:.9}));
+  geo=hull(faced(turned(hullPoints(id,level),r),face))}
+ const lines=new T.LineSegments(new T.EdgesGeometry(geo,20),new T.LineBasicMaterial({color:isCockpit(id)?0xffd866:0x7fe06a,depthTest:false,transparent:true,opacity:.9}));
  geo.dispose();lines.position.set(offset.x,offset.y,offset.z);lines.renderOrder=50;lines.visible=collisionDebug.show;return lines;
 }

@@ -24,7 +24,7 @@ import { UNLOCK_TROPHIES } from './catalog';
  *    and commander shards that raise your commanders' levels.
  *  - Old saves get the new fields with safe defaults (migrateProgress).
  */
-import { PARTS, BY_ID, reward, type PartId } from './catalog';
+import { PARTS, BY_ID, reward, isCockpit, type PartId } from './catalog';
 
 /* ───────────── Economy numbers (tune here) ───────────── */
 export type Result = 'VICTORY' | 'DRAW' | 'DEFEAT';
@@ -331,7 +331,7 @@ export function claimMissionBonus(s: ProgressSave) {
 
 /** Parts you can get right now (unlocked on the Trophy Road; never the core). */
 export const unlockedParts = (trophies: number) =>
-  PARTS.filter((p) => p.id !== 'core' && trophies >= (TROPHY_NEED[p.unlock] ?? 0)).map((p) => p.id);
+  PARTS.filter((p) => !isCockpit(p.id) && trophies >= (TROPHY_NEED[p.unlock] ?? 0)).map((p) => p.id); // v0.1.24: cockpits are bought, never piled up from chests
 
 /**
  * Today's 3 gem deals: a coin pack, a part bundle and a level-up for one of your machine's parts.
@@ -440,7 +440,7 @@ export function rollChest(
   };
   // The guaranteed useful part: one you don't own yet, else one that's on your machine (spares/repairs).
   const fresh = pool.filter((id) => !(owned[id] || 0));
-  const useful = fresh.length ? fresh : buildParts.filter((id) => id !== 'core' && pool.includes(id));
+  const useful = fresh.length ? fresh : buildParts.filter((id) => !isCockpit(id) && pool.includes(id));
   const n = int(r, info.parts[0], info.parts[1]);
   for (let i = 0; i < n; i++) give(i === 0 && useful.length ? useful[Math.floor(r() * useful.length)] : pick());
   if (kind !== 'wood') {

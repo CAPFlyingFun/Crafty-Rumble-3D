@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { type Cell, CELL, cellScale } from './catalog';
-import { createPart, lookKey } from './parts';
+import { createPart, lookKey, rotQuat } from './parts';
 import { tickPartAnimations } from './partkit'; // ── parts ──
 import { type Match } from './simulation';
 import { seed } from './terrain';
@@ -212,6 +212,7 @@ export class View {
       const p = createPart(c.id);
       p.position.set(c.x * CELL, c.y * CELL, c.z * CELL);
       p.scale.multiplyScalar(cellScale(c)); // v0.1.22 fix: multiply — the model already carries the grid scale
+      p.quaternion.copy(rotQuat(c)); // v0.1.24: Rotate tool
       parts.add(p);
     }
     // The display machine never moves, so its ~7 meshes per part are merged into ONE mesh per material
