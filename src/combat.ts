@@ -134,3 +134,11 @@ export function lightBonus(
   return p.mass < bonus.mass ? bonus.light : 1;
 }
 // ── end weapons ──
+
+/**
+ * Joints weaken as a part gets hurt (v0.1.20): a part at H% health can hold at most
+ * JOINT_FLOOR + (1 − JOINT_FLOOR) × H of its joints' full strength. A badly cracked cube holds its
+ * wheels at 35% strength, so the next big crash shakes them off. Damage alone never snaps a joint;
+ * only shaking (crashes, hits, slams) does.
+ */
+export const JOINT_FLOOR = 0.35;
