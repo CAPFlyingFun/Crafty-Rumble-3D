@@ -640,7 +640,7 @@ export class Match {
   result: null | "VICTORY" | "DEFEAT" | "DRAW" = null;
   /** Seconds since the result was decided. The world keeps moving a moment (parts falling) before the results screen. */
   finish = 0;
-  /** Why the match ended, shown under the result title (e.g. "Core destroyed"). */
+  /** Why the match ended, shown under the result title (e.g. "Cockpit destroyed"). */
   reason = "";
   /** Did each machine start the match with at least one weapon? (for the weapon rule) */
   armedAtStart = new Map<Rover, boolean>();
@@ -1493,8 +1493,8 @@ export class Match {
       this.result = resultFor(p.core.hp, e.core.hp, p.remaining, e.remaining);
       this.reason =
         p.core.hp <= 0 && e.core.hp <= 0
-          ? "Both cores destroyed"
-          : "Core destroyed";
+          ? "Both cockpits destroyed"
+          : "Cockpit destroyed";
       return;
     }
     // lead (v0.1.12): a weapon with no battery left can't run, so it no longer counts ("power cut").

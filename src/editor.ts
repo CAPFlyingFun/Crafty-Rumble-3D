@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { BY_ID, CELL, cellScale, copyCells, key, SCALE_MAX, SCALE_MIN, SCALE_STEP, validate, type Cell, type PartId } from './catalog';
+import { BY_ID, CELL, cellScale, copyCells, key, SCALE_MAX, SCALE_MIN, SCALE_STEP, buildCheck, TOUCH_RULE, type Cell, type PartId } from './catalog';
 import { createPart, WHEELS } from './parts';
 import { BIG_WHEEL } from './household'; // ── parts ──
 
@@ -105,16 +105,14 @@ export function planAt(
   if (mode === 'remove') {
     const old = next.find((c) => same(c, target));
     if (!old) return bad('Nothing here to remove.');
-    if (old.id === 'core') return bad('The core must stay in place.');
-    next = next.filter((c) => !same(c, target));
-    const issue = validate(next);
-    if (issue) return bad(issue === 'Every part must connect to the core.' ? 'Other parts hold on through this one. Remove those first.' : issue);
+    next = next.filter((c) => !same(c, target)); // v0.1.23: the core can be removed too (put it back from Frame)
+    const issue = buildCheck(next);
+    if (issue) return bad(issue === TOUCH_RULE ? 'Other parts hold on through this one. Remove those first.' : issue);
     return { target, part: old.id, next, message: 'Remove ' + BY_ID[old.id].name + '?' };
   }
   if (mode === 'replace') {
     const old = next.find((c) => same(c, target));
     if (!old) return bad('Move the ghost onto a block to swap it.');
-    if (old.id === 'core') return bad('The core must stay in place.');
     if (old.id === part) return { target, part, next: null, message: BY_ID[part].name + ' already installed.', noop: true };
     next = next.map((c) => (same(c, target) ? { x: c.x, y: c.y, z: c.z, id: part } : c)); // a swapped-in part starts at 1×
   } else {
@@ -126,8 +124,8 @@ export function planAt(
     // a moved part keeps its size (v0.1.21)
     next.push({ x: target.x, y: target.y, z: target.z, id: part, ...(mode === 'move' && source?.s !== undefined ? { s: source.s } : {}) });
   }
-  const issue = validate(next) || wheelTouch(next, target) || (mode === 'place' || mode === 'move' || mode === 'replace' ? extra?.(next) ?? null : null);
-  if (issue) return bad(issue === 'Every part must connect to the core.' ? 'Not touching your machine here.' : issue);
+  const issue = buildCheck(next) || wheelTouch(next, target) || (mode === 'place' || mode === 'move' || mode === 'replace' ? extra?.(next) ?? null : null);
+  if (issue) return bad(issue === TOUCH_RULE ? 'Not touching your machine here.' : issue);
   if (mode !== 'move' && !canUse(part, next.filter((c) => c.id === part).length))
     return bad(why ? why(part) : 'Part locked or insufficient inventory.');
   return {
@@ -164,11 +162,6 @@ export function editPlan(
   if (fixed && mode !== 'replace') return bad('Fixed chassis supports replacement only.');
   let next = copyCells(cells);
   if (mode === 'move' && !source) return bad('Tap or drag a block to move it.');
-  if (
-    (mode === 'move' && source?.id === 'core') ||
-    ((mode === 'replace' || mode === 'remove') && hit.cell.id === 'core')
-  )
-    return bad('The core must stay in place.');
   if (mode === 'move' && source && same(source, dest))
     return { target: dest, part, next: null, message: 'Release on another face to move.', noop: true };
   if (mode === 'remove') next = next.filter((c) => !same(c, hit.cell));
@@ -188,8 +181,8 @@ export function editPlan(
     // a moved part keeps its size (v0.1.21)
     next.push({ x: dest.x, y: dest.y, z: dest.z, id: part, ...(mode === 'move' && source?.s !== undefined ? { s: source.s } : {}) });
   }
-  const issue = validate(next) || (mode !== 'remove' ? wheelTouch(next, dest) ?? extra?.(next) ?? null : null);
-  if (issue) return bad(issue);
+  const issue = buildCheck(next) || (mode !== 'remove' ? wheelTouch(next, dest) ?? extra?.(next) ?? null : null);
+  if (issue) return bad(issue === TOUCH_RULE ? (mode === 'remove' ? 'Other parts hold on through this one. Remove those first.' : 'Not touching your machine here.') : issue);
   if (mode !== 'remove' && mode !== 'move' && !canUse(part, next.filter((c) => c.id === part).length))
     return bad('Part locked or insufficient inventory.');
   return good(
@@ -484,7 +477,6 @@ export class WorkshopEditor {
     for (const c of this.hooks.cells()) {
       const center = new T.Vector3(c.x * CELL, c.y * CELL, c.z * CELL);
       if (mode === 'replace') {
-        if (c.id === 'core') continue; // the core can't be swapped
         const s = this.toScreen(center),
           d = Math.hypot(s.x - x, s.y - y);
         if (d >= bestDist) continue;
@@ -567,10 +559,10 @@ export class WorkshopEditor {
       py: e.clientY,
       hit,
       drag: false,
-      moving: mode === 'move' && !!hit && hit.cell.id !== 'core',
+      moving: mode === 'move' && !!hit,
       id: e.pointerId,
     };
-    if (mode === 'move' && hit && !this.source && hit.cell.id !== 'core') this.setSource(hit.cell);
+    if (mode === 'move' && hit && !this.source) this.setSource(hit.cell);
   };
   private onMove = (e: PointerEvent) => {
     if (!this.hooks.active() || this.paletteDragging) return;
@@ -643,7 +635,7 @@ export class WorkshopEditor {
     if (!d.hit || mode === 'orbit') return;
     if (mode === 'move') {
       if (!this.source) {
-        if (d.hit.cell.id !== 'core') this.setSource(d.hit.cell);
+        this.setSource(d.hit.cell); // v0.1.23: the core moves like any part
         return;
       }
       if (same(d.hit.cell, this.source)) {

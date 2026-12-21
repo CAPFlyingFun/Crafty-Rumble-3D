@@ -16,7 +16,7 @@
  * MICRO is the same physics with a tight 10-block budget and a smaller grid (the starter fits).
  * MEDIUM / LARGE / MONSTER are defined (numbers, parts allowed) but marked `comingSoon`.
  */
-import {BY_ID, FIELD, type Cell, type PartId, validate} from './catalog';
+import {BY_ID, FIELD, type Cell, type PartId, buildCheck} from './catalog';
 
 export type SizeClassId = 'micro' | 'small' | 'medium' | 'large' | 'monster';
 export interface SizeClass {
@@ -124,7 +124,8 @@ export function validateClass(cells: Cell[], id: SizeClassId): string | null {
   const bad = cells.find((p) => !partAllowed(id, p.id));
   if (bad) return `${BY_ID[bad.id].name} is too big for a ${c.name} machine.`;
   // Small (today's grid) uses the normal checks; bigger grids skip the FIELD bounds check in validate().
-  if (id === 'small' || id === 'micro') return validate(cells);
+  // (v0.1.23: the building rule — the core may be moved or missing while you build; a battle still needs it)
+  if (id === 'small' || id === 'micro') return buildCheck(cells);
   return null;
 }
 /** The smallest playable-shape class a machine fits in (for showing a "Micro" / "Small" badge). */
