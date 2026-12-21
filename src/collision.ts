@@ -17,8 +17,43 @@
 import * as R from '@dimforge/rapier3d-compat';
 import * as T from 'three';
 import {ConvexGeometry} from 'three/addons/geometries/ConvexGeometry.js';
-import {CELL,type PartId} from './catalog';
-import {createPart,lookKey,WHEELS} from './parts';
+import {CELL,isCockpit,type PartId} from './catalog';
+import {createPart,lookKey,rotQuat,WHEELS} from './parts';
+import {stubLength,WEAR_STEPS} from './fx/wearFx';
+import type {Failure} from './materials';
+
+/**
+ * v0.1.24 (Joshua: "as the weapons/objects fade, the collision should also adjust"): how worn a part is,
+ * so its hitbox shrinks the SAME way the model does in fx/wearFx.ts — toothpicks shorten from the tip,
+ * crumbling blocks shrink, dented faces push in. step 0 = new (no change).
+ */
+export interface WearShape{fails:Failure;step:number;tool:boolean}
+/** Apply the wear to points in the part's own space (forward = +x, before turning/facing/sizing). */
+function worn(points:Float32Array,w:WearShape|undefined,partMinX:number):Float32Array{
+ if(!w||!w.step)return points;
+ const h=Math.min(1,w.step/WEAR_STEPS),p=new Float32Array(points);
+ if(w.fails==='splinter'&&w.tool){ // what sticks out past the mount shortens toward the mount (same as the model)
+  let mn=1e9,mx=-1e9;for(let i=0;i<p.length;i+=3){mn=Math.min(mn,p[i]);mx=Math.max(mx,p[i])}
+  if(mx>0.3*CELL){const k=stubLength(w.step);for(let i=0;i<p.length;i+=3)p[i]=mn+(p[i]-mn)*k}
+ }else if(w.fails==='crumble'){const k=1-0.3*h;for(let i=0;i<p.length;i++)p[i]*=k}
+ else if(w.fails==='dent'||w.fails==='hole'){const k=1-0.16*h;for(let i=0;i<p.length;i+=3)p[i]=partMinX+(p[i]-partMinX)*k}
+ return p}
+/**
+ * v0.1.24 (Joshua: "place the collision points just inside it so it looks like it actually collides on
+ * touching"): every part's hitbox sits a hair INSIDE its model, so two parts visibly touch (even press in a
+ * little) before they collide. Each point moves this far toward its piece's centre (at most a quarter of the
+ * way, so thin toothpicks keep their shape). Physics units; a block is CELL = 0.56 wide. Wheels are not inset
+ * (a smaller wheel would sink into the ground).
+ */
+export const HIT_INSET=0.014;
+function inset(points:Float32Array):Float32Array{
+ const n=points.length/3;if(!n)return points;let cx=0,cy=0,cz=0;
+ for(let i=0;i<points.length;i+=3){cx+=points[i];cy+=points[i+1];cz+=points[i+2]}cx/=n;cy/=n;cz/=n;
+ const p=new Float32Array(points.length);
+ for(let i=0;i<points.length;i+=3){const dx=points[i]-cx,dy=points[i+1]-cy,dz=points[i+2]-cz,d=Math.hypot(dx,dy,dz);
+  const k=d>0?Math.max(0.75,1-HIT_INSET/d):1;p[i]=cx+dx*k;p[i+1]=cy+dy*k;p[i+2]=cz+dz*k}
+ return p}
+const minX=(pts:Float32Array[])=>{let m=1e9;for(const p of pts)for(let i=0;i<p.length;i+=3)m=Math.min(m,p[i]);return m};
 
 /** Shared switch for the debug outlines (read every frame, so it works mid-battle). */
 export const collisionDebug={show:false};
@@ -49,6 +84,14 @@ function faced(points:Float32Array,face:number){if(face>0)return points;const p=
 /** v0.1.21 resize: grow/shrink a part's points around its own centre (s = 1 → the same points). */
 function sized(points:Float32Array,s:number){if(s===1)return points;const p=new Float32Array(points.length);for(let i=0;i<p.length;i++)p[i]=points[i]*s;return p}
 
+/**
+ * v0.1.24 rotation: turn a part's points by its Rotate-tool quarter turns (cell.r), around its own centre,
+ * BEFORE the rival mirror. r = 0 → the same points. (Wheels keep their round cylinder: the editor only
+ * allows wheel turns that keep the axle sideways, so the cylinder needs no change.)
+ */
+function turned(points:Float32Array,r:number){if(!r)return points;const q=rotQuat({r}),v=new T.Vector3(),p=new Float32Array(points.length);
+ for(let i=0;i<p.length;i+=3){v.set(points[i],points[i+1],points[i+2]).applyQuaternion(q);p[i]=v.x;p[i+1]=v.y;p[i+2]=v.z}return p}
+
 // Rapier cylinders stand upright (axis = Y). Wheels need the axis along Z (sideways), so tip them 90° around X.
 const SIDEWAYS={x:Math.SQRT1_2,y:0,z:0,w:Math.SQRT1_2};
 
@@ -56,11 +99,11 @@ const SIDEWAYS={x:Math.SQRT1_2,y:0,z:0,w:Math.SQRT1_2};
  * The collider for one part, placed at `offset` (the part's spot on the machine, in physics units).
  * Falls back to a cube only if a hull can't be built (shouldn't happen with the current models).
  */
-export function partCollider(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1):R.ColliderDesc{
+export function partCollider(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1,r=0,w?:WearShape):R.ColliderDesc{
  const wheel=WHEELS[id];
  // v0.1.21: a resized wheel is a bigger/smaller disc (radius AND width × s), so it really rolls taller
  if(wheel)return R.ColliderDesc.cylinder(wheel.halfWidth*CELL*s,wheel.radius*CELL*s).setRotation(SIDEWAYS).setTranslation(offset.x,offset.y,offset.z);
- const hull=R.ColliderDesc.convexHull(sized(faced(hullPoints(id,level),face),s));
+ const base=hullPoints(id,level),hull=R.ColliderDesc.convexHull(sized(inset(faced(turned(worn(base,w,minX([base])),r),face)),s));
  return (hull??R.ColliderDesc.cuboid(CELL*.43*s,CELL*.43*s,CELL*.43*s)).setTranslation(offset.x,offset.y,offset.z);
 }
 
@@ -105,11 +148,12 @@ const split=(id:PartId,level?:number)=>PRONGED.has(id)&&piecePoints(id,level).le
  * All the colliders for one part (v0.1.12): wheels and most parts get one, weapons one per piece.
  * The first one is the part's main collider.
  */
-export function partColliders(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1):R.ColliderDesc[]{
- if(WHEELS[id]||!split(id,level))return [partCollider(id,face,offset,level,s)];
+export function partColliders(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1,r=0,w?:WearShape):R.ColliderDesc[]{
+ if(WHEELS[id]||!split(id,level))return [partCollider(id,face,offset,level,s,r,w)];
  const out:R.ColliderDesc[]=[];
- for(const pts of piecePoints(id,level)){const h=R.ColliderDesc.convexHull(sized(faced(pts,face),s));if(h)out.push(h.setTranslation(offset.x,offset.y,offset.z))}
- return out.length?out:[partCollider(id,face,offset,level,s)];
+ const all=piecePoints(id,level),mx=minX(all);
+ for(const pts of all){const h=R.ColliderDesc.convexHull(sized(inset(faced(turned(worn(pts,w,mx),r),face)),s));if(h)out.push(h.setTranslation(offset.x,offset.y,offset.z))}
+ return out.length?out:[partCollider(id,face,offset,level,s,r,w)];
 }
 
 /** A piece much longer than it is wide (a toothpick, a fork prong). */
@@ -117,9 +161,9 @@ function thin(p:Float32Array){const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];
  for(let i=0;i<p.length;i+=3)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[i+k]);hi[k]=Math.max(hi[k],p[i+k])}
  const d=[0,1,2].map(k=>hi[k]-lo[k]).sort((a,b)=>a-b);return d[2]>d[1]*3}
 /** See-through outline of the same shape, for the debug view. Positioned like the collider. */
-export function partOutline(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1):T.LineSegments{
- const out=outlineAt1(id,face,offset,level);out.scale.setScalar(s);return out}   // v0.1.21: resized parts outline at their size
-function outlineAt1(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number):T.LineSegments{
+export function partOutline(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,s=1,r=0,w?:WearShape):T.LineSegments{
+ const out=outlineAt1(id,face,offset,level,r,w);out.scale.setScalar(s);return out}   // v0.1.21: resized parts outline at their size
+function outlineAt1(id:PartId,face:number,offset:{x:number;y:number;z:number},level?:number,r=0,w?:WearShape):T.LineSegments{
  const wheel=WHEELS[id];let geo:T.BufferGeometry;
  if(wheel){geo=new T.CylinderGeometry(wheel.radius*CELL,wheel.radius*CELL,wheel.halfWidth*2*CELL,20,1);geo.rotateX(Math.PI/2)}
  else{const hull=(p:Float32Array)=>{const vs:T.Vector3[]=[];for(let i=0;i<p.length;i+=3)vs.push(new T.Vector3(p[i],p[i+1],p[i+2]));return new ConvexGeometry(vs)};
@@ -127,12 +171,12 @@ function outlineAt1(id:PartId,face:number,offset:{x:number;y:number;z:number},le
    // v0.1.21 fix: a toothpick is a long, thin, round hull. Neighbouring faces along it meet at tiny angles
    // (< 20°), so the old 20° edge filter dropped every line along the pick and kept only the ring at its
    // back end, hidden inside the mount — the picks showed NO outline. Thin pieces now use a 1° filter.
-   const parts=piecePoints(id,level).map(p=>new T.EdgesGeometry(hull(faced(p,face)),thin(p)?1:20)),pos:number[]=[];
+   const all=piecePoints(id,level),mx=minX(all),parts=all.map(p=>new T.EdgesGeometry(hull(inset(faced(turned(worn(p,w,mx),r),face))),thin(p)?1:20)),pos:number[]=[];
    for(const e of parts){const a=e.getAttribute('position');for(let i=0;i<a.count;i++)pos.push(a.getX(i),a.getY(i),a.getZ(i));e.dispose()}
    const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
    const lines=new T.LineSegments(g,new T.LineBasicMaterial({color:0x7fe06a,depthTest:false,transparent:true,opacity:.9}));
    lines.position.set(offset.x,offset.y,offset.z);lines.renderOrder=50;lines.visible=collisionDebug.show;return lines}
-  geo=hull(faced(hullPoints(id,level),face))}
- const lines=new T.LineSegments(new T.EdgesGeometry(geo,20),new T.LineBasicMaterial({color:id==='core'?0xffd866:0x7fe06a,depthTest:false,transparent:true,opacity:.9}));
+  {const b=hullPoints(id,level);geo=hull(inset(faced(turned(worn(b,w,minX([b])),r),face)))}}
+ const lines=new T.LineSegments(new T.EdgesGeometry(geo,20),new T.LineBasicMaterial({color:isCockpit(id)?0xffd866:0x7fe06a,depthTest:false,transparent:true,opacity:.9}));
  geo.dispose();lines.position.set(offset.x,offset.y,offset.z);lines.renderOrder=50;lines.visible=collisionDebug.show;return lines;
 }

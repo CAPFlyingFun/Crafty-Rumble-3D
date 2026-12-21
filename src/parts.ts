@@ -20,7 +20,7 @@
  * so the look, the physics and the damage all come from one place.
  */
 import * as T from 'three';
-import {BY_ID,CELL,ramPicks,type PartId} from './catalog';
+import {BY_ID,CELL,ramPicks,cellRot,cellScale,type Cell,type CockpitId,type PartId} from './catalog';
 // ── parts: household models, shared model toolkit (merging, animations) ──
 import {HOUSEHOLD_BUILD,HOUSEHOLD_WHEELS} from './household';
 import {partTemplate,clearPartKit,spinner,ledMat} from './partkit';
@@ -101,14 +101,146 @@ function axleStub(g:T.Object3D){cyl(g,0,0,0,.08,1,0x8d989b,'z',.8)}
 // tiny repeatable "random" for surface details
 const rnd=(n:number)=>{const x=Math.sin(n*127.1+311.7)*43758.5453;return x-Math.floor(x)};
 
+// ───────────── v0.1.24 COCKPITS ─────────────
+/*
+ * Every cockpit is a HOLLOW shell you could sit in: thin walls (each wall is a thin box, so it has an
+ * inside face too), real window openings and see-through glass (drawn from both sides). That way the
+ * first-person camera, sitting at the cockpit's SEAT, sees exactly what the shape lets it see:
+ *   Starter cockpit = a front window cut in the box   · Matchbox cab = one small slot
+ *   Bottle-cap bubble = a clear dome all round        · Wedge windshield = an angled windshield
+ *   Thimble pod = a narrow slit in solid steel        · Toy-plane canopy = a long clear canopy (best forward view)
+ * Each model also carries an empty object named "seat" where a Commander can sit later (characters
+ * never take damage). Collision shapes are built from these same models (collision.ts).
+ */
+/** Clear cockpit glass / bottle plastic, visible from inside AND outside. */
+const cockpitGlass=new T.MeshStandardMaterial({color:0xcfeeff,roughness:.05,metalness:.05,transparent:true,opacity:.28,side:T.DoubleSide,depthWrite:false,emissive:0x16384a,emissiveIntensity:.15});
+/** A metal/plastic material drawn from both sides (curved shells the camera can be inside of). */
+function m2(color:number,roughness=.6,metalness=0){const k=`2s:${color},${roughness},${metalness}`;let x=mats.get(k);if(!x){x=new T.MeshStandardMaterial({color,roughness,metalness,side:T.DoubleSide});mats.set(k,x)}return x}
+const sphereGeo=new T.SphereGeometry(1,24,12,0,Math.PI*2,0,Math.PI/2); // top half of a ball (domes)
+/** The empty "seat" marker: where the driver's eyes are (first-person camera) and a Commander will sit. */
+function seatMark(g:T.Object3D,id:PartId){const o=new T.Object3D();o.name='seat';o.position.set(...SEATS[id]!.at);g.add(o)}
+/**
+ * Where the driver sits in each cockpit, in cell units in the part's own space (machine forward = +x,
+ * up = +y, the cell runs -0.5..0.5), plus a suggested camera field of view in degrees.
+ * The CAMERAS code reads it through seatOf() / cellSeat(), or the model's "seat" object.
+ */
+export const SEATS:Partial<Record<PartId,{at:[number,number,number];fov:number}>>={
+ core:{at:[-.08,.1,0],fov:70},      // centre of the box, eyes level with the front window
+ matchbox:{at:[-.12,.14,0],fov:60}, // low in the tray, peeking out of the slot
+ bubble:{at:[0,-.08,0],fov:100},    // in the middle of the dome: you see everything
+ wedge:{at:[-.18,.1,0],fov:75},     // behind the sloped windshield, like a truck driver
+ thimble:{at:[0,.13,0],fov:55},     // eyes right at the slit
+ canopy:{at:[-.08,.06,0],fov:85},   // under the long canopy, looking down the nose
+};
+/** A cockpit's seat spec (undefined for parts that aren't cockpits). */
+export const seatOf=(id:PartId)=>SEATS[id];
+/** Thin wall pieces for a box-shaped cabin with a window cut in its front (+x) face. */
+function cabin(g:T.Object3D,wall:number,t:number,win:{y0:number;y1:number;z:number},metal=0){
+ const h=.48;
+ box(g,0,-h+t/2,0,.96,t,.96,wall,metal);                     // floor
+ box(g,0,h-t/2,0,.96,t,.96,wall,metal);                      // roof
+ box(g,-h+t/2,0,0,t,.96,.96,wall,metal);                     // back wall
+ for(const z of [-1,1])box(g,0,0,z*(h-t/2),.96,.96,t,wall,metal); // side walls
+ const x=h-t/2;                                               // front wall, built around the window
+ box(g,x,(-h+win.y0)/2,0,t,win.y0+h,.96,wall,metal);          // below the window
+ box(g,x,(h+win.y1)/2,0,t,h-win.y1,.96,wall,metal);           // above it
+ for(const z of [-1,1])box(g,x,(win.y0+win.y1)/2,z*(win.z+(h-win.z)/2),t,win.y1-win.y0,h-win.z,wall,metal); // posts
+ const pane=new T.Mesh(boxGeo,cockpitGlass);pane.position.set(x,(win.y0+win.y1)/2,0);pane.scale.set(.012,win.y1-win.y0,win.z*2);g.add(pane);
+}
+const COCKPIT_BUILD:Record<'core'|CockpitId,(g:T.Group,c:number)=>void>={
+ core:(g)=>{ // Starter cockpit: the old armoured box, now hollow with a front window
+  cabin(g,0x2f3b3d,.07,{y0:-.04,y1:.3,z:.3},.5);
+  for(const z of [-1,1])box(g,0,0,z*.487,.78,.78,.02,0x6f8478,.25,.7);  // green side panels
+  box(g,0,.487,0,.78,.02,.78,0x6f8478,.25,.7);
+  box(g,0,.5,0,.5,.03,.36,0x173b2c);box(g,0,.515,0,.42,.01,.28,0x7ff0b0); // glowing top screen
+  bolts(g);seatMark(g,'core');
+ },
+ matchbox:(g,c)=>{ // Matchbox cab: a red cardboard sleeve over a tray; one small slot to see out of
+  cabin(g,0x9c7d52,.04,{y0:.08,y1:.24,z:.22});
+  for(const z of [-1,1]){box(g,0,0,z*.485,.9,.9,.01,c,0,.95);            // red printed sleeve
+   box(g,0,.12,z*.49,.5,.32,.006,0xf3e2b0,0,.9);box(g,0,.12,z*.493,.38,.2,.004,0x2a4f9a,0,.9); // label
+   box(g,0,-.33,z*.49,.86,.12,.006,0x5a3b22,0,1)}                         // striker strip
+  box(g,0,.485,0,.9,.01,.9,c,0,.95);seatMark(g,'matchbox');
+ },
+ bubble:(g,c)=>{ // Bottle-cap bubble: a crimped metal cap ring with a clear bottle dome on top
+  const capRing=new T.Mesh(cylGeo,m2(0xc0c6ca,.35,.75));capRing.position.y=-.33;capRing.scale.set(.48,.3,.48);g.add(capRing);
+  for(let i=0;i<28;i++){const a=i*Math.PI/14;cyl(g,Math.cos(a)*.48,-.33,Math.sin(a)*.48,.025,.3,0xc0c6ca,'y',.75)} // crimp ridges
+  cyl(g,0,-.47,0,.47,.03,0x3b4546,'y',.4);                                 // floor
+  const dome=new T.Mesh(sphereGeo,cockpitGlass);dome.position.y=-.18;dome.scale.set(.47,.62,.47);g.add(dome);
+  ring(g,0,-.18,0,.47,c,'y',.3);                                           // blue seam band
+  box(g,-.12,-.3,0,.16,.22,.3,0x2e3436,.2,.8);                             // little seat
+  seatMark(g,'bubble');
+ },
+ wedge:(g,c)=>{ // Wedge windshield: a tin truck cab with a sloped windshield; sit it on top of a block
+  const t=.05,h=.48,body=0x2c3e50;
+  box(g,0,-h+t/2,0,.96,t,.96,body,.5);                                     // floor
+  box(g,-h+t/2,0,0,t,.96,.96,c,.55);                                       // back wall
+  box(g,-.22,h-t/2,0,.54,t,.96,c,.55);                                     // short roof
+  box(g,h-t/2,-.27,0,t,.42,.96,c,.55);                                     // front hood face
+  box(g,.3,-.06,0,.36,t,.96,c,.55);                                        // hood top
+  // side walls: a wedge outline with a side window, cut from flat tin
+  const side=new T.Shape([new T.Vector2(-h,-h),new T.Vector2(h,-h),new T.Vector2(h,-.06),new T.Vector2(.12,-.06),new T.Vector2(.05,h),new T.Vector2(-h,h)]);
+  side.holes.push(new T.Path([new T.Vector2(-.36,.0),new T.Vector2(-.02,.0),new T.Vector2(-.02,.34),new T.Vector2(-.36,.34)]));
+  const sideGeo=new T.ExtrudeGeometry(side,{depth:t,bevelEnabled:false});
+  for(const z of [-1,1]){const w=new T.Mesh(sideGeo,m(c,.45,.55));w.position.z=z>0?h-t:-h;g.add(w)}
+  // the sloped windshield: from the roof edge (x .05, y .48) down to the hood (x .12, y -.06) … leaning forward
+  const a0=new T.Vector2(.0,h),a1=new T.Vector2(.42,-.06),len=a0.distanceTo(a1),ang=Math.atan2(a1.y-a0.y,a1.x-a0.x);
+  const glass=new T.Mesh(boxGeo,cockpitGlass);glass.position.set((a0.x+a1.x)/2,(a0.y+a1.y)/2,0);glass.scale.set(len,.015,.84);glass.rotation.z=ang;g.add(glass);
+  for(const z of [-1,1]){const p=box(g,(a0.x+a1.x)/2,(a0.y+a1.y)/2,z*.44,len,.05,.08,body,.5);p.rotation.z=ang} // A-pillars
+  for(const z of [-1,1])box(g,.47,-.2,z*.3,.02,.08,.14,0xffe9a8,.3,.3);   // headlights
+  seatMark(g,'wedge');
+ },
+ thimble:(g,c)=>{ // Thimble pod: a solid steel thimble with a narrow slit to peek through
+  const N=20,R=.44;
+  for(let i=0;i<N;i++){const a=i*Math.PI*2/N,x=Math.cos(a)*R,z=Math.sin(a)*R,w=Math.PI*2*R/N*1.08,front=Math.abs(Math.atan2(z,x))<Math.PI*.24;
+   const stave=(y0:number,y1:number)=>{const b=box(g,x,(y0+y1)/2,z,.06,y1-y0,w,c,.85,.35);b.rotation.y=-a;return b};
+   if(front){stave(-.48,.08);stave(.18,.4)}else stave(-.48,.4);           // the slit: a gap in the front staves
+   for(const y of [-.3,-.1,.28])if(!front||y<0)cyl(g,Math.cos(a)*(R+.03),y,Math.sin(a)*(R+.03),.035,.01,0x8d969c,'x',.8)} // dimples
+  const dome=new T.Mesh(sphereGeo,m2(c,.35,.85));dome.position.y=.4;dome.scale.set(R+.03,.1,R+.03);g.add(dome);
+  cyl(g,0,.4,0,R+.02,.02,c,'y',.85);cyl(g,0,-.47,0,R,.03,0x5a6268,'y',.6); // roof and floor discs
+  ring(g,0,-.46,0,R+.02,0x9aa4a8,'y',.8);                                  // rolled rim
+  seatMark(g,'thimble');
+ },
+ canopy:(g,c)=>{ // Toy-plane canopy: a yellow plastic fuselage with a long clear canopy and a little prop
+  const body=new T.Mesh(cylGeo,m2(c,.45,.1));body.rotation.z=-Math.PI/2;body.scale.set(.42,.96,.42);body.position.y=-.2;g.add(body); // fuselage tube
+  box(g,0,-.44,0,.96,.08,.8,c,.1,.5);                                      // flat belly (sits on blocks)
+  box(g,0,-.04,0,.9,.03,.7,0x34383c,.2,.7);                                // cockpit floor / dash
+  const dome=new T.Mesh(sphereGeo,cockpitGlass);dome.position.set(.02,-.02,0);dome.scale.set(.46,.42,.36);g.add(dome); // long clear canopy
+  for(const x of [-.22,.12])ring(g,x,-.02,0,.36,0x34383c,'x',.3).scale.set(.36,.36,.36*1.2); // canopy hoops
+  box(g,-.44,.16,0,.1,.32,.04,c,.1,.5);                                    // tail fin
+  cyl(g,.49,-.2,0,.12,.06,0x34383c,'x',.4);                                // nose cap
+  const prop=spinner(g,'prop','x',3);prop.position.set(.53,-.2,0);
+  for(const k of [0,1])box(prop,0,0,0,.02,k?.5:.06,k?.06:.5,0x4a3a2a,0,.6);
+  seatMark(g,'canopy');
+ },
+};
+// ───────────── v0.1.24 ROTATION (Rotate tool) ─────────────
+/**
+ * A part's rotation as a quaternion: tilt (around Z, nose up/down) first, then yaw (around Y).
+ * `face` = -1 for the rival (the whole part is turned 180° around Y on top).
+ */
+export function rotQuat(cell:Pick<Cell,'r'>,face=1){
+ const {yaw,tilt}=cellRot(cell);
+ const q=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),yaw*Math.PI/2)
+  .multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0,0,1),tilt*Math.PI/2));
+ return face<0?new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),Math.PI).multiply(q):q;
+}
+/**
+ * The driver's seat of a cockpit cell, on the machine (chassis space, physics units): where the eyes
+ * are, which way they look (+x of the cockpit, after its rotation) and which way is up.
+ * Follows the cell's spot, size and rotation. undefined for parts that aren't cockpits.
+ */
+export function cellSeat(cell:Cell,face=1){
+ const s=SEATS[cell.id];if(!s)return undefined;
+ const q=rotQuat(cell,face),k=cellScale(cell);
+ const pos=new T.Vector3(...s.at).multiplyScalar(k).applyQuaternion(q).add(new T.Vector3(cell.x*face,cell.y,cell.z)).multiplyScalar(CELL);
+ return {pos,forward:new T.Vector3(1,0,0).applyQuaternion(q),up:new T.Vector3(0,1,0).applyQuaternion(q),fov:s.fov};
+}
+
 // ───────────── the parts ─────────────
 const BUILD:Record<PartId,(g:T.Group,c:number)=>void>={
  ...HOUSEHOLD_BUILD, // ── parts: household models (household.ts) ──
- core:(g)=>{ // the heart: dark armoured box with a glowing screen
-  framedBlock(g,0x6f8478,0x2f3b3d,.5);bolts(g);
-  box(g,0,.49,0,.5,.03,.36,0x173b2c);box(g,0,.505,0,.42,.01,.28,0x7ff0b0); // top screen
-  box(g,.49,.1,0,.03,.3,.5,0x173b2c);box(g,.505,.1,0,.01,.22,.42,0x7ff0b0); // front screen
- },
+ ...COCKPIT_BUILD, // v0.1.24: the six cockpits (built below, before BUILD)
  sugar:(g,c)=>{ // sugar cube: plain white with sparkling grains on every face
   box(g,0,0,0,.96,.96,.96,c,0,.9);
   for(let i=0;i<60;i++){const f=i%6,a=rnd(i)-.5,b=rnd(i+99)-.5,s=.03+rnd(i+7)*.04,o=.485,col=i%3?0xffffff:0xe7dcc0;

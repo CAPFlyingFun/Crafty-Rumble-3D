@@ -53,6 +53,8 @@ const wheels4 = (id: PartId): Cell[] =>
 /** Shorthand for one cell. */
 const c = (id: PartId, x: number, y: number, z = 0): Cell => ({ id, x, y, z });
 
+// v0.1.24 cockpits: Cardboard Carl drives a Matchbox cab, Drill Sergeant a Bottle-cap bubble, Buzzsaw Betty a
+// Wedge windshield and Rumble Royale a Thimble pod — each only after the trophy level where you can unlock it too.
 export const RIVALS: RivalDef[] = [
   {
     id: 'sugar-rush', name: 'Sugar Rush', style: 'rammer', minTrophies: 0, maxTrophies: 220, color: '#f2c6e0',
@@ -64,7 +66,7 @@ export const RIVALS: RivalDef[] = [
     id: 'cardboard-carl', name: 'Cardboard Carl', style: 'cautious', minTrophies: 0, maxTrophies: 320, color: '#bfa47b',
     taunt: "Careful now... I'm recyclable.",
     // Light and quick: an all-cardboard frame.
-    cells: [c('core', 0, 0), c('cardboard', -1, 0), c('cardboard', 1, 0), c('battery', 0, 1), c('motor', -1, 1), c('ram', 2, 0), ...wheels4('cap')],
+    cells: [c('matchbox', 0, 0), c('cardboard', -1, 0), c('cardboard', 1, 0), c('battery', 0, 1), c('motor', -1, 1), c('ram', 2, 0), ...wheels4('cap')],
   },
   {
     id: 'pencil-pusher', name: 'Pencil Pusher', style: 'feinter', minTrophies: 30, maxTrophies: 400, color: '#ffd866',
@@ -94,7 +96,7 @@ export const RIVALS: RivalDef[] = [
     id: 'drill-sergeant', name: 'Drill Sergeant', style: 'berserker', minTrophies: 200, color: '#e6aa60',
     taunt: 'Drop and give me twenty... parts!',
     // Rubber tires (Trophy Road 100) for grip, a sugar-cube roof (it doesn't believe in armor).
-    cells: [c('core', 0, 0), c('stick', -1, 0), c('wood', 1, 0), c('battery', 0, 1), c('motor', -1, 1), c('sugar', 1, 1), c('drill', 2, 0), ...wheels4('tire')],
+    cells: [c('bubble', 0, 0), c('stick', -1, 0), c('wood', 1, 0), c('battery', 0, 1), c('motor', -1, 1), c('sugar', 1, 1), c('drill', 2, 0), ...wheels4('tire')],
   },
   {
     id: 'gear-grinder', name: 'Gear Grinder', style: 'feinter', minTrophies: 220, color: '#c2924a',
@@ -111,7 +113,7 @@ export const RIVALS: RivalDef[] = [
     id: 'buzzsaw-betty', name: 'Buzzsaw Betty', style: 'rammer', minTrophies: 260, color: '#e06a1f',
     taunt: 'Let me trim those edges for you.',
     // Rotary blade (Trophy Road 250) on a wood mount, tires for speed.
-    cells: [c('core', 0, 0), c('stick', -1, 0), c('wood', 1, 0), c('battery', 0, 1), c('motor', -1, 1), c('can', 1, 1), c('saw', 2, 0), ...wheels4('tire')],
+    cells: [c('wedge', 0, 0), c('stick', -1, 0), c('wood', 1, 0), c('battery', 0, 1), c('motor', -1, 1), c('can', 1, 1), c('saw', 2, 0), ...wheels4('tire')],
   },
   {
     id: 'can-crusher', name: 'Can Crusher', style: 'saver', minTrophies: 320, color: '#8fb3c9',
@@ -124,7 +126,7 @@ export const RIVALS: RivalDef[] = [
     id: 'rumble-royale', name: 'Rumble Royale', style: 'berserker', minTrophies: 500, color: '#ffc48a',
     taunt: 'Bow to the champion of the backyard!',
     // A rotary blade on a wood mount, can armor on top and two batteries. The boss of the backyard (for now).
-    cells: [c('core', 0, 0), c('stick', -1, 0), c('wood', 1, 0), c('can', 1, 1), c('battery', 0, 1), c('battery', -1, 2), c('motor', -1, 1), c('saw', 2, 0), ...wheels4('tire')],
+    cells: [c('thimble', 0, 0), c('stick', -1, 0), c('wood', 1, 0), c('can', 1, 1), c('battery', 0, 1), c('battery', -1, 2), c('motor', -1, 1), c('saw', 2, 0), ...wheels4('tire')],
   },
   // ── lead (v0.1.11): rivals that use the weapons agent's household weapons ──
   {
