@@ -59,6 +59,16 @@ import { hitLuck, luck } from "./weapons/luck";
 // ── end weapons ──
 import { think } from "./ai";
 import { toughness, wearSplit, jointGlue, materialOf } from "./materials";
+/**
+ * v0.1.24: a contact only counts when the shapes REALLY touch. Rapier also reports "about to touch" points a
+ * little apart (its prediction distance); counting those made hits land with a visible gap.
+ */
+const TOUCH_DIST = 0.002;
+function touchingNow(man: R.TempContactManifold) {
+  for (let i = 0; i < man.numContacts(); i++) if (man.contactDist(i) <= TOUCH_DIST) return true;
+  return false;
+}
+
 export const MATCH_SECONDS = 120,
   STEP = 1 / 60;
 export interface Input {
@@ -1432,7 +1442,7 @@ export class Match {
         if (!o || o.rover !== target || !o.part.active || touched.has(o.part)) return;
         let real = false;
         this.world.contactPair(mine, other, (man) => {
-          if (man.numContacts() > 0) real = true;
+          if (touchingNow(man)) real = true;
         });
         if (real) touched.add(o.part);
       });
@@ -1450,7 +1460,7 @@ export class Match {
           if (!o || o.rover !== b || !o.part.active) return;
           let real = false;
           this.world.contactPair(mine, other, (m) => {
-            if (m.numContacts() > 0) real = true;
+            if (touchingNow(m)) real = true;
           });
           if (real && !pairs.some(([x, y]) => x === pa && y === o.part)) pairs.push([pa, o.part]);
         });

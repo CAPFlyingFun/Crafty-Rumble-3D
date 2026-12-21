@@ -38,6 +38,21 @@ function worn(points:Float32Array,w:WearShape|undefined,partMinX:number):Float32
  }else if(w.fails==='crumble'){const k=1-0.3*h;for(let i=0;i<p.length;i++)p[i]*=k}
  else if(w.fails==='dent'||w.fails==='hole'){const k=1-0.16*h;for(let i=0;i<p.length;i+=3)p[i]=partMinX+(p[i]-partMinX)*k}
  return p}
+/**
+ * v0.1.24 (Joshua: "place the collision points just inside it so it looks like it actually collides on
+ * touching"): every part's hitbox sits a hair INSIDE its model, so two parts visibly touch (even press in a
+ * little) before they collide. Each point moves this far toward its piece's centre (at most a quarter of the
+ * way, so thin toothpicks keep their shape). Physics units; a block is CELL = 0.56 wide. Wheels are not inset
+ * (a smaller wheel would sink into the ground).
+ */
+export const HIT_INSET=0.014;
+function inset(points:Float32Array):Float32Array{
+ const n=points.length/3;if(!n)return points;let cx=0,cy=0,cz=0;
+ for(let i=0;i<points.length;i+=3){cx+=points[i];cy+=points[i+1];cz+=points[i+2]}cx/=n;cy/=n;cz/=n;
+ const p=new Float32Array(points.length);
+ for(let i=0;i<points.length;i+=3){const dx=points[i]-cx,dy=points[i+1]-cy,dz=points[i+2]-cz,d=Math.hypot(dx,dy,dz);
+  const k=d>0?Math.max(0.75,1-HIT_INSET/d):1;p[i]=cx+dx*k;p[i+1]=cy+dy*k;p[i+2]=cz+dz*k}
+ return p}
 const minX=(pts:Float32Array[])=>{let m=1e9;for(const p of pts)for(let i=0;i<p.length;i+=3)m=Math.min(m,p[i]);return m};
 
 /** Shared switch for the debug outlines (read every frame, so it works mid-battle). */
@@ -88,7 +103,7 @@ export function partCollider(id:PartId,face:number,offset:{x:number;y:number;z:n
  const wheel=WHEELS[id];
  // v0.1.21: a resized wheel is a bigger/smaller disc (radius AND width × s), so it really rolls taller
  if(wheel)return R.ColliderDesc.cylinder(wheel.halfWidth*CELL*s,wheel.radius*CELL*s).setRotation(SIDEWAYS).setTranslation(offset.x,offset.y,offset.z);
- const base=hullPoints(id,level),hull=R.ColliderDesc.convexHull(sized(faced(turned(worn(base,w,minX([base])),r),face),s));
+ const base=hullPoints(id,level),hull=R.ColliderDesc.convexHull(sized(inset(faced(turned(worn(base,w,minX([base])),r),face)),s));
  return (hull??R.ColliderDesc.cuboid(CELL*.43*s,CELL*.43*s,CELL*.43*s)).setTranslation(offset.x,offset.y,offset.z);
 }
 
@@ -137,7 +152,7 @@ export function partColliders(id:PartId,face:number,offset:{x:number;y:number;z:
  if(WHEELS[id]||!split(id,level))return [partCollider(id,face,offset,level,s,r,w)];
  const out:R.ColliderDesc[]=[];
  const all=piecePoints(id,level),mx=minX(all);
- for(const pts of all){const h=R.ColliderDesc.convexHull(sized(faced(turned(worn(pts,w,mx),r),face),s));if(h)out.push(h.setTranslation(offset.x,offset.y,offset.z))}
+ for(const pts of all){const h=R.ColliderDesc.convexHull(sized(inset(faced(turned(worn(pts,w,mx),r),face)),s));if(h)out.push(h.setTranslation(offset.x,offset.y,offset.z))}
  return out.length?out:[partCollider(id,face,offset,level,s,r,w)];
 }
 
@@ -156,12 +171,12 @@ function outlineAt1(id:PartId,face:number,offset:{x:number;y:number;z:number},le
    // v0.1.21 fix: a toothpick is a long, thin, round hull. Neighbouring faces along it meet at tiny angles
    // (< 20°), so the old 20° edge filter dropped every line along the pick and kept only the ring at its
    // back end, hidden inside the mount — the picks showed NO outline. Thin pieces now use a 1° filter.
-   const all=piecePoints(id,level),mx=minX(all),parts=all.map(p=>new T.EdgesGeometry(hull(faced(turned(worn(p,w,mx),r),face)),thin(p)?1:20)),pos:number[]=[];
+   const all=piecePoints(id,level),mx=minX(all),parts=all.map(p=>new T.EdgesGeometry(hull(inset(faced(turned(worn(p,w,mx),r),face))),thin(p)?1:20)),pos:number[]=[];
    for(const e of parts){const a=e.getAttribute('position');for(let i=0;i<a.count;i++)pos.push(a.getX(i),a.getY(i),a.getZ(i));e.dispose()}
    const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
    const lines=new T.LineSegments(g,new T.LineBasicMaterial({color:0x7fe06a,depthTest:false,transparent:true,opacity:.9}));
    lines.position.set(offset.x,offset.y,offset.z);lines.renderOrder=50;lines.visible=collisionDebug.show;return lines}
-  {const b=hullPoints(id,level);geo=hull(faced(turned(worn(b,w,minX([b])),r),face))}}
+  {const b=hullPoints(id,level);geo=hull(inset(faced(turned(worn(b,w,minX([b])),r),face)))}}
  const lines=new T.LineSegments(new T.EdgesGeometry(geo,20),new T.LineBasicMaterial({color:isCockpit(id)?0xffd866:0x7fe06a,depthTest:false,transparent:true,opacity:.9}));
  geo.dispose();lines.position.set(offset.x,offset.y,offset.z);lines.renderOrder=50;lines.visible=collisionDebug.show;return lines;
 }
