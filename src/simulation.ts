@@ -26,7 +26,8 @@ import { Terrain, seed } from "./terrain";
 // ── env: experimental hills arena (opt-in in Settings; flat arena otherwise) ──
 import { createTerrain } from "./environment/hills";
 // ── end env ──
-import { partCollider, partColliders, partOutline, collisionDebug } from "./collision";
+import { partCollider, partColliders, partOutline, collisionDebug, type WearShape } from "./collision";
+import { wearStep, WEAR_STEPS } from "./fx/wearFx";
 import {
   afterDefense,
   crashDamage,
@@ -57,7 +58,7 @@ import { pushFx, type FxEvent } from "./fx/events";
 import { hitLuck, luck } from "./weapons/luck";
 // ── end weapons ──
 import { think } from "./ai";
-import { toughness, wearSplit, jointGlue } from "./materials";
+import { toughness, wearSplit, jointGlue, materialOf } from "./materials";
 export const MATCH_SECONDS = 120,
   STEP = 1 / 60;
 export interface Input {
@@ -74,6 +75,8 @@ interface Live {
   collider: R.Collider;
   /** lead (v0.1.12): a weapon's other pieces (each toothpick / prong has its own shape). */
   pieces?: R.Collider[];
+  /** v0.1.24: the wear step its hitbox was last built for (0 = new). The hitbox shrinks with the model. */
+  wearStep?: number;
   outline: T.LineSegments;
   active: boolean;
   /** Round wheels only (cap, tire): the wheel's own physics body, the hinge joining it to the chassis… */
@@ -920,6 +923,52 @@ export class Match {
    * Hurt one part. `dmg` is the raw damage; the part's defense blocks its share first
    * (e.g. soda-can armor blocks 30%). Returns the damage that really got through.
    */
+  /**
+   * v0.1.24 (Joshua: "as the weapons/objects fade, the collision should also adjust to the new vertices"):
+   * when a part reaches a new wear step (fx/wearFx.ts draws it shorter / smaller / dented), rebuild its hitbox
+   * the same way, so a frayed toothpick ram can't hit from where its tips USED to be. Only shapes that change
+   * size do this (splinter tools, crumbling blocks, dented / holed faces); wheels keep their round disc.
+   */
+  rewear(rover: Rover, part: Live) {
+    if (!part.active || part.wheelBody) return;
+    const fails = materialOf(part.cell.id).fails;
+    if (fails !== "splinter" && fails !== "crumble" && fails !== "dent" && fails !== "hole") return;
+    const step = part.hp > 0 ? wearStep(1 - part.hp / part.max) : WEAR_STEPS;
+    if (step === (part.wearStep ?? 0)) return;
+    part.wearStep = step;
+    const shape: WearShape = { fails, step, tool: isTool(part.cell.id) },
+      at = part.mesh.position,
+      lvl = (this.levels.get(rover) || {})[part.cell.id] || 1,
+      size = cellScale(part.cell),
+      turnR = part.cell.r ?? 0,
+      old = [part.collider, ...(part.pieces ?? [])],
+      first = old[0];
+    // keep the old hitbox's feel: density, grip, bounce, groups and crash reports
+    const density = first.density(), friction = first.friction(), bounce = first.restitution(),
+      groups = first.collisionGroups(), events = first.activeEvents(), threshold = first.contactForceEventThreshold();
+    const made = partColliders(part.cell.id, rover.facing, { x: at.x, y: at.y, z: at.z }, lvl, size, turnR, shape).map((d) =>
+      this.world.createCollider(d.setDensity(density).setFriction(friction).setRestitution(bounce), rover.body));
+    if (!made.length) return;
+    for (const c of old) {
+      this.owner.delete(c.handle);
+      this.world.removeCollider(c, true);
+    }
+    for (const c of made) {
+      c.setCollisionGroups(groups);
+      c.setActiveEvents(events);
+      c.setContactForceEventThreshold(threshold);
+      this.owner.set(c.handle, { rover, part });
+    }
+    part.collider = made[0];
+    part.pieces = made.slice(1);
+    // the debug outline follows the new hitbox
+    const outline = partOutline(part.cell.id, rover.facing, { x: at.x, y: at.y, z: at.z }, lvl, size, turnR, shape);
+    const parent = part.outline.parent;
+    part.outline.removeFromParent();
+    part.outline.geometry.dispose();
+    part.outline = outline;
+    parent?.add(outline);
+  }
   damage(
     rover: Rover,
     part: Live,
@@ -931,6 +980,7 @@ export class Match {
     if (!part.active || !(dmg > 0)) return 0;
     const real = Math.min(part.hp, afterDefense(part.cell.id, dmg, armorPierce));
     part.hp = Math.max(0, part.hp - real);
+    this.rewear(rover, part); // v0.1.24: a worn part's hitbox shrinks like its model
     this.damageEvents++;
     this.lastHit = 0.14;
     this.hitPoint.copy(rover.position(part));
