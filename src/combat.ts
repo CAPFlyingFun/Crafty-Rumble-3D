@@ -10,7 +10,6 @@
  * In both cases the part that is hit blocks some of it with its `defense`.
  */
 import { BY_ID, partStats, type PartId } from "./catalog";
-import { WEAPONS } from "./weapons/defs";
 
 /**
  * Crash force (in physics force units, about "newtons") that counts as a real hit.
@@ -34,20 +33,21 @@ export const CRASH_HP_SHARE = 0.4;
 export const TOOL_BOND_SHARE = 0.15;
 /** Weapons are built to hit things: a crash shakes a tool's bonds only this much (50%). */
 export const TOOL_CRASH_BOND_FACTOR = 0.5;
-/** Weapon clash: when a tool hits the enemy's TOOL, sparks fly but only this share of the damage lands (25%). */
-export const CLASH_FACTOR = 0.25;
 /**
- * Piercing (v0.1.7 playtest): when a tool hits the enemy's weapon, the weapon takes the 25% clash share,
- * and this share of the hit carries THROUGH to the part right behind it. Drills punch through best,
- * saws a bit less, a ram mostly just bashes.
+ * v0.1.18 materials: the 25% weapon-clash rule and "pierce" (damage passing THROUGH a weapon into the
+ * part behind it) are gone. Real contact + real materials decide now (see materials.ts):
+ *  - a tool only hurts parts it is actually touching
+ *  - when it grinds a part, only the SOFTER material wears (wearSplit): a drill eats toothpicks,
+ *    toothpicks pressed on a drill just fray
+ *  - weak materials take more damage, strong ones less (toughness)
+ * WEAR_BACK = how much of a blocked grind comes back onto the softer tool itself (the toothpick fraying).
  */
-export const PIERCE: Partial<Record<PartId, number>> = Object.fromEntries(
-  Object.entries(WEAPONS)
-    .filter(([, w]) => w?.pierce)
-    .map(([id, w]) => [id, w!.pierce!]),
-); // v0.1.11: read from each weapon's spec (ram 0.3 · drill 0.4 · saw 0.3 unchanged, see weapons/defs.ts)
-/** How far (m) past the enemy weapon a piercing hit can still reach. */
-export const PIERCE_REACH = 0.9;
+export const WEAR_BACK = 0.3;
+/**
+ * Weapons are the sturdy business end of a machine (thick, braced, built to take it): grinding on a
+ * rival's WEAPON does this share. Keeps weapon-vs-weapon fights near the old 30–90 s.
+ */
+export const WEAPON_GUARD = 0.75;
 /**
  * Crashes are not equal: the machine that drives INTO the other (the faster one closing in) takes only
  * this share of the crash damage, like a real rammer. A rammer hitting with its RAM part does

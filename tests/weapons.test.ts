@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import * as R from '@dimforge/rapier3d-compat';
 import { Match, STEP, lobAngle } from '../src/simulation';
 import { STARTER, copyCells, BY_ID, PARTS, partStats, type PartId, type Cell } from '../src/catalog';
-import { afterDefense, isTool, lightBonus, PIERCE, MAX_PROJECTILES } from '../src/combat';
+import { afterDefense, isTool, lightBonus, MAX_PROJECTILES } from '../src/combat';
+import { wearSplit, toughness, materialMass } from '../src/materials';
 import { WEAPONS, reachOf, maxReach, preferredRange } from '../src/weapons/defs';
 import { setLuckSeed, hitLuck, HIT_LUCK } from '../src/weapons/luck';
 import { pushFx, MAX_FX_EVENTS, type FxEvent } from '../src/fx/events';
@@ -37,7 +38,12 @@ assert(Math.max(...dps) / Math.min(...dps) > 2.5, 'weapons are deliberately diff
 assert.equal(partStats('ram').dps, 8);
 assert.equal(partStats('drill').dps, 22);
 assert.equal(partStats('saw').dps, 27);
-assert.deepEqual({ ram: PIERCE.ram, drill: PIERCE.drill, saw: PIERCE.saw }, { ram: 0.3, drill: 0.4, saw: 0.3 });
+// v0.1.18 materials replace pierce + clash: only the softer material wears
+assert.deepEqual(wearSplit('ram', 'drill'), { target: 0, tool: 1 }, 'toothpicks cannot cut a steel drill: they fray');
+assert.deepEqual(wearSplit('drill', 'ram'), { target: 1, tool: 0 }, 'a steel drill eats toothpicks');
+assert.deepEqual(wearSplit('drill', 'saw'), { target: 0.5, tool: 0.5 }, 'steel on steel: both wear');
+assert(toughness('sugar') > toughness('wood') && toughness('wood') > toughness('tin'), 'weak materials take more damage');
+assert(materialMass('sugar') > materialMass('cardboard'), 'a real sugar cube outweighs a cardboard one');
 assert.equal(WEAPONS.ram!.knockback, 3.2, 'ram knockback unchanged');
 for (const id of ['ram', 'drill', 'saw'] as PartId[]) assert.equal(reachOf(id), 0.45, `${id} AI reach = old TOOL_ON_GAP`);
 
@@ -45,7 +51,7 @@ for (const id of ['ram', 'drill', 'saw'] as PartId[]) assert.equal(reachOf(id), 
 assert.equal(afterDefense('can', 10), 7, 'normal hits: armor blocks 30%');
 assert(Math.abs(afterDefense('can', 10, 0.5) - 8.5) < 1e-9, 'pencil ignores half of the armor');
 assert.equal(afterDefense('can', 10, 1), 10, 'heat beam ignores armor completely');
-assert.equal(lightBonus('sugar', WEAPONS.whisk!.lightBonus), 2, 'whisk shreds light parts');
+assert.equal(lightBonus('cardboard', WEAPONS.whisk!.lightBonus), 2, 'whisk shreds light parts');
 assert.equal(lightBonus('can', WEAPONS.whisk!.lightBonus), 0.5, 'whisk is poor against armor');
 assert.equal(lightBonus('motor', WEAPONS.whisk!.lightBonus), 1);
 assert.equal(lightBonus('sugar', undefined), 1, 'other weapons have no bonus');
@@ -138,8 +144,9 @@ const kinds = (m: Match) => new Set(m.fx.map((e) => e.kind));
 }
 {
   // stapler: a heavy hit shows sparks/chips and shoves the rival back
-  const m = fight('stapler', (m) => m.fx.some((e) => e.kind === 'hit' && e.style === 'heavy'));
-  assert(kinds(m).has('hit'), 'stapler hit makes an effect note');
+  // (v0.1.18: real contact — the stapler's first bite usually lands on the rival's ram, which shows as a clash)
+  const m = fight('stapler', (m) => m.fx.some((e) => (e.kind === 'hit' || e.kind === 'clash') && e.style === 'heavy'));
+  assert(kinds(m).has('hit') || kinds(m).has('clash'), 'stapler hit makes an effect note');
   m.dispose();
 }
 {

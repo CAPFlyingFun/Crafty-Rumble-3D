@@ -1,3 +1,4 @@
+import { materialMass } from "./materials";
 export type PartId =
   | 'core'
   | 'sugar'
@@ -258,6 +259,8 @@ export const isMotor = (id: PartId) => (BY_ID[id]?.power || 0) > 0;
 /** Stores energy (batteries, fuel). */
 export const isBattery = (id: PartId) => (BY_ID[id]?.energyCap || 0) > 0;
 // ───────────── end parts ─────────────
+/** v0.1.18: every part's weight now comes from its real material (density × how solid it is, see materials.ts). */
+for (const part of PARTS) part.mass = materialMass(part.id);
 export const BY_ID = Object.fromEntries(PARTS.map((p) => [p.id, p])) as Record<PartId, Part>;
 /**
  * Holding strength per part (v0.1.7). Crashes mostly shake parts loose by stressing these bonds;
