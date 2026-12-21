@@ -13,7 +13,15 @@ assert(!editPlan([core],{mode:'remove',part:'sugar',hit:east},allow).next);
 const distal:Cell={id:'wood',x:2,y:0,z:0};assert(!editPlan([core,sugar,distal],{mode:'remove',part:'wood',hit:{cell:sugar,normal:east.normal}},allow).next);
 assert(!editPlan([core,sugar,distal],{mode:'move',part:'wood',source:sugar,hit:up},allow).next);
 let removal=editPlan([core,sugar,distal],{mode:'remove',part:'wood',hit:{cell:distal,normal:east.normal}},allow);assert(removal.next);assert.equal(removal.next.length,2);
-console.log('PASS: direct face attachment in X/Y/Z, moving blocks, fixed replacement, inventory and connectivity validation, protected core');
+// v0.1.23 (Joshua): the core is a normal block while building — move it, remove it, put it back; parts only need to touch
+{const wood:Cell={id:'wood',x:1,y:0,z:0},w2:Cell={id:'wood',x:2,y:0,z:0};
+ const moved=editPlan([core,wood,w2],{mode:'move',part:'core',source:core,hit:{cell:w2,normal:{x:1,y:0,z:0}}},allow);
+ assert(moved.next,'the core can move to any face that touches the machine');assert(moved.next.some(c=>c.id==='core'&&c.x===3));
+ const gone=editPlan([core,wood],{mode:'remove',part:'core',hit:{cell:core,normal:east.normal}},allow);
+ assert(gone.next,'the core can be removed');assert.equal(gone.next.length,1);
+ assert(validate(gone.next),'a machine with no core is not battle-ready');
+ assert(!editPlan([core],{mode:'remove',part:'core',hit:{cell:core,normal:east.normal}},allow).next,'keep at least one block');}
+console.log('PASS: direct face attachment in X/Y/Z, moving blocks, fixed replacement, inventory and touching rules, free core');
 // v0.1.8: ghost placement (planAt) and the wheels-can't-touch rule
 import {planAt,wheelTouch} from '../src/editor';
 const base:Cell[]=[core,{id:'wood',x:1,y:0,z:0},{id:'cap',x:0,y:0,z:1}];

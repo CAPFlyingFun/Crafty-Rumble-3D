@@ -18,7 +18,7 @@ import {TROPHY_NEED,migrateProgress,applyMatch,ensureDaily,openChest,PRACTICE_CO
 import {chestSlots,sheetHTML,resultRows,missionsReady,badge,powerTag,type Sheet} from './progress-ui';
 // ── end ai ──
 import type { HitMark } from './combat';
-import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,ready,copyCells,rank,stats,reward,fresh,partStats,ramPicks,cellScale,scaleMass,scaleHp,SCALE_MIN,SCALE_MAX,SCALE_STEP} from './catalog';
+import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,buildCheck,ready,copyCells,rank,stats,reward,fresh,partStats,ramPicks,cellScale,scaleMass,scaleHp,SCALE_MIN,SCALE_MAX,SCALE_STEP} from './catalog';
 import {partLevels} from './parts';
 import {View} from './view';
 import {WorkshopEditor,planResize,type EditorMode} from './editor';
@@ -67,7 +67,7 @@ partLevels.get=id=>save.levels[id]||1;
 // Checks a stored save and upgrades an older one (also used by "Import save code" in Settings).
 // Returns null when the data isn't a usable save.
 function upgradeSave(s:any):FullSave|null{
- if(!(s?.blueprints&&s.mode&&s.inventory&&s.levels&&Number.isFinite(s.credits)&&!validate(s.blueprints.Fixed)&&!validate(s.blueprints.Free)))return null;
+ if(!(s?.blueprints&&s.mode&&s.inventory&&s.levels&&Number.isFinite(s.credits)&&!buildCheck(s.blueprints.Fixed)&&!buildCheck(s.blueprints.Free)))return null; // v0.1.23: a machine mid-build (no core yet) is a fine save
  // Upgrade an older save: keep everything, add the new currencies.
  // Old saves unlocked parts by XP level, so give matching trophies so nothing gets re-locked.
  const out:FullSave={...s,gems:Number.isFinite(s.gems)?s.gems:0,trophies:Number.isFinite(s.trophies)?s.trophies:Math.max(0,(rank(s.xp)-1)*125),chests:Array.isArray(s.chests)?s.chests:[],commander:COMMANDERS.some(c=>c.id===s.commander)?s.commander:'rusty'};
@@ -117,6 +117,8 @@ initGraphics(save.quality);
 
 // ───────────── App state ─────────────
 type Page='home'|'garage'|'arena'|'shop';
+// v0.1.23 Workshop undo/redo history (whole-machine snapshots)
+const UNDO_MAX=60;let undoStack:Cell[][]=[],redoStack:Cell[][]=[];
 let page:Page='home',sandbox=false,testDrive=false,selection:PartId='sugar';
 // v0.1.21: Fixed chassis is hidden for now (Joshua: "let's do free as it's more fun"). Everyone builds with Free
 // blocks; a saved Fixed build stays in the save untouched, so flipping SHOW_FIXED back on brings it right back.
@@ -143,7 +145,7 @@ const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(
 const hex=(n:number)=>'#'+n.toString(16).padStart(6,'0');
 function toast(msg:string){let e=$('toast');if(!e){e=document.createElement('div');e.id='toast';e.className='toast';document.body.append(e)}e.textContent=msg;clearTimeout(toastTimer);toastTimer=window.setTimeout(()=>e?.remove(),2400)}
 const available=(id:PartId)=>save.trophies>=(TROPHY_NEED[BY_ID[id].unlock]??0);
-const owned=(id:PartId)=>save.inventory[id]||0;
+const owned=(id:PartId)=>id==='core'?1:save.inventory[id]||0; // v0.1.23: you always own your one core (it can be removed and put back)
 const count=(id:PartId)=>blueprint().filter(p=>p.id===id).length;
 const commander=()=>COMMANDERS.find(c=>c.id===save.commander)!;
 
@@ -159,6 +161,8 @@ const ICON={
  list:'<svg viewBox="0 0 24 24" fill="none" stroke="#7FE06A" stroke-width="2.2" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>',
  wrench:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg>',
  user:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.5-6.5 8-6.5s7 2 8 6.5"/></svg>',
+ undo:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>',
+ redo:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>',
  rotate:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg>',
  house:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" aria-hidden="true"><path d="M3 11l9-7 9 7M6 9v11h12V9"/></svg>',
  pause:'<svg viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1"/><rect x="14" y="4" width="5" height="16" rx="1"/></svg>',
@@ -292,11 +296,18 @@ function sizePanel(){const c=sizeCell();if(!c)return '';const s=cellScale(c),p=p
  return `<div class="size-title"><b>${text(BY_ID[c.id].name)}</b></div>
  <div class="nudge-row size"><button data-act="sizeDown" aria-label="Smaller" ${core||s<=SCALE_MIN?'disabled':''}>−</button><b class="size-val">${s}×</b><button data-act="sizeUp" aria-label="Bigger" ${core||s>=SCALE_MAX?'disabled':''}>+</button></div>
  <div class="ghost-msg ok">${core?'The core stays its normal size.':`Weight ${(p.mass*scaleMass(s)).toFixed(2)} · HP ${Math.round(p.hp*scaleHp(s))}`}</div>
- <div class="ghost-actions"><button class="btn dark small" data-act="sizeDone" aria-label="Done">✕</button><button class="btn green small" data-act="sizeReset" ${s===1||core?'disabled':''}>1×</button></div>`}
+ <div class="ghost-actions"><button class="btn dark small" data-act="sizeCancel" aria-label="Cancel">✕</button><button class="btn dark small" data-act="sizeReset" ${s===1||core?'disabled':''}>1×</button><button class="btn green small" data-act="sizeSet" aria-label="Set size">✓ Set</button></div>`}
 function resizeBy(step:number,to?:number){const c=sizeCell();if(!c)return;
  const plan=planResize(blueprint(),c,to??cellScale(c)+step*SCALE_STEP,next=>classIssue(next));
  if(!plan.next){toast(plan.message);return}
- setCells(plan.next);editor?.highlight(sizeCell());syncGhostPanel();toast(plan.message)}
+ setCells(plan.next,false);editor?.highlight(sizeCell());syncGhostPanel();toast(plan.message)} // a preview: ✓ Set keeps it, ✕ puts it back
+/** v0.1.23 Size tool: − / + / 1× only PREVIEW; ✓ Set keeps the size (one undo step) and closes, ✕ puts it back. */
+let sizeStart:Cell[]|null=null;
+function sizeOpen(cell:Cell|null){sizeFinish(true);sizeAt=cell?{x:cell.x,y:cell.y,z:cell.z}:null;sizeStart=cell?copyCells(blueprint()):null;syncGhostPanel()}
+function sizeFinish(keep:boolean){const start=sizeStart;sizeStart=null;if(!start)return;
+ const changed=JSON.stringify(start)!==JSON.stringify(blueprint());if(!changed)return;
+ if(keep){undoStack.push(start);if(undoStack.length>UNDO_MAX)undoStack.shift();redoStack=[]}else setCells(start,false)}
+function sizeClose(keep:boolean){sizeFinish(keep);sizeAt=null;editor?.highlight(null);syncGhostPanel();render();if(keep)toast('Size set')}
 function ghostPanel(){if(editMode==='resize'&&!editor?.pending)return sizePanel();const p=editor?.pending;if(!p)return '';const ok=!!p.plan.next,rm=p.mode==='remove',lacking=!ok&&p.plan.message.includes('Shop');
  const row=(axis:'x'|'y'|'z',minus:string,plus:string)=>`<div class="nudge-row ${axis}"><button data-nudge="${axis},-1" aria-label="${axis.toUpperCase()} minus">${minus}</button><b>${axis.toUpperCase()}</b><button data-nudge="${axis},1" aria-label="${axis.toUpperCase()} plus">${plus}</button></div>`;
  const label=rm?'✓ Remove':p.mode==='replace'?'✓ Swap':p.mode==='move'?'✓ Move':'✓ Place';
@@ -323,6 +334,7 @@ let sizePicker=false;
 let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.23',['Build freely: the core moves, swaps and removes like any block (put it back from Frame); parts just need to touch','Undo / Redo buttons in the Workshop','Size tool: − / + preview, ✓ Set keeps it and closes, ✕ puts the old size back']],
  ['v0.1.22',['Fixed: parts were drawn too big (wheels looked oversized and sank into the ground)','Bugs crawl now: legs step in a tripod gait while the body stays level (no more shaking)']],
  ['v0.1.21',['Resize parts in the Workshop: Size tool, 0.5× to 2× (bigger = heavier and sturdier; big wheels climb ridges)','Toothpick ram: 1 pick per level, 5 ATK each, up to 10 picks','Toothpicks scratch the dirt, and every pick has a collision outline','Ant-farm ground: soil fills the screen when the camera pulls back','Walking bugs no longer jitter in place']],
  ['v0.1.20',['Fixed: "New version available" no longer shows when you already have the newest version']],
@@ -403,13 +415,13 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
   <div class="tabs2"><button data-side="parts" class="${sideTab==='parts'?'on':''}">Parts</button><button data-side="commander" class="${sideTab==='commander'?'on':''}">Commander</button></div>
   ${sideTab==='parts'?`
   <div class="cats">${(['Frame','Drive','Power','Tool'] as const).map(k=>`<button data-category="${k}" class="${category===k?'on':''}">${CAT_LABEL[k]}</button>`).join('')}</div>
-  <div class="partgrid">${PARTS.filter(p=>p.id!=='core'&&p.category===category).map(p=>partCard(p.id)).join('')}</div>
+  <div class="partgrid">${PARTS.filter(p=>p.category===category).map(p=>partCard(p.id)).join('')}</div>
   ${SHOW_FIXED?`<div class="seg build-seg"><button data-build="Fixed" class="${save.build==='Fixed'?'active':''}">Fixed<span class="wide"> chassis</span></button><button data-build="Free" class="${save.build==='Free'?'active':''}">Free<span class="wide"> blocks</span></button></div>`:''}`
   :`<div class="cmdlist">${COMMANDERS.map(k=>`<button data-commander="${k.id}" class="cmd ${k.id===c.id?'on':''}"><span class="portrait" style="background:${k.color}">${ICON.user}</span><span><b>${k.name}</b><small>${k.type}</small><em>${k.perk}</em></span></button>`).join('')}<p class="small">Placeholder commanders. Their perks will apply in battle soon.</p></div>`}
  </aside>
  <section class="build">
   <div class="scene" id="canvasMount"></div>
-  <div class="view-tools"><button class="icon-btn" data-act="rotate" aria-label="Rotate view">${ICON.rotate}</button><button class="icon-btn" data-act="homeView" aria-label="Reset camera">${ICON.house}</button></div>
+  <div class="view-tools"><button class="icon-btn" data-act="undo" aria-label="Undo" ${undoStack.length?'':'disabled'}>${ICON.undo}</button><button class="icon-btn" data-act="redo" aria-label="Redo" ${redoStack.length?'':'disabled'}>${ICON.redo}</button><button class="icon-btn" data-act="rotate" aria-label="Rotate view">${ICON.rotate}</button><button class="icon-btn" data-act="homeView" aria-label="Reset camera">${ICON.house}</button></div>
   ${fpsBadge()}
   <div class="bp-tools">${sizeChip()}<button class="btn dark small" data-act="resetBlueprint">Reset</button>${save.build==='Free'?'<button class="btn dark small" data-act="clear">Core only</button>':''}</div>
   <div class="gizmo" id="gizmo" aria-label="View axes: tap X, Y or Z to look along it"></div>
@@ -570,8 +582,12 @@ function render(){
  if(intro)intro.key='';   // the intro layer was just redrawn empty: refill it next frame
  frameInsets();coach();
 }
-function setCells(cells:Cell[]){if(sandbox)sandboxCells=cells;else{save.blueprints[save.build]=cells;persist()}view?.setBlueprint(cells);editor?.reset()}
-function setEdit(mode:EditorMode){editMode=mode;sizeAt=null;editor?.reset();render()}
+// ── v0.1.23 Undo / Redo: every Workshop change (place, move, remove, replace, size, reset, core only) is one step ──
+function setCells(cells:Cell[],record=true){if(record){undoStack.push(copyCells(blueprint()));if(undoStack.length>UNDO_MAX)undoStack.shift();redoStack=[]}
+ if(sandbox)sandboxCells=cells;else{save.blueprints[save.build]=cells;persist()}view?.setBlueprint(cells);editor?.reset()}
+function undo(){sizeFinish(true);const prev=undoStack.pop();if(!prev)return toast('Nothing to undo');redoStack.push(copyCells(blueprint()));sizeAt=null;setCells(prev,false);render();toast('Undo')}
+function redo(){sizeFinish(true);const next=redoStack.pop();if(!next)return toast('Nothing to redo');undoStack.push(copyCells(blueprint()));sizeAt=null;setCells(next,false);render();toast('Redo')}
+function setEdit(mode:EditorMode){sizeFinish(true);editMode=mode;sizeAt=null;editor?.reset();render()}
 
 // ───────────── Actions ─────────────
 function buy(id:PartId){const p=BY_ID[id];if(!p||!available(id)||save.credits<p.price)return;save.credits-=p.price;save.inventory[id]=owned(id)+1;persist();toast(p.name+' purchased');render()}
@@ -632,7 +648,10 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
  if(d.act==='sizeUp'){resizeBy(1);return} // v0.1.21 resize
  if(d.act==='sizeDown'){resizeBy(-1);return}
  if(d.act==='sizeReset'){resizeBy(0,1);return}
- if(d.act==='sizeDone'){sizeAt=null;editor?.highlight(null);syncGhostPanel();return}
+ if(d.act==='sizeSet'){sizeClose(true);return} // v0.1.23: ✓ Set keeps the size and closes
+ if(d.act==='sizeCancel'){sizeClose(false);return} // ✕ puts the old size back
+ if(d.act==='undo'){undo();return}
+ if(d.act==='redo'){redo();return}
  if(d.page){upCard=null;if(page==='arena')leave(d.page as Page);if(page==='garage')editor?.reset();settings=false;page=d.page as Page;render();return}
  if(d.buy)return buy(d.buy as PartId);
  if(d.upgrade)return upgrade(d.upgrade as PartId);
@@ -649,7 +668,7 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
  if(d.stab){settingsTab=d.stab as typeof settingsTab;saveMode=null;render();return} // lead v0.1.15
  if(d.pref){const v=d.val!;if(d.pref==='buttons')setPref('buttons',v as 'small'|'medium'|'large');else if(d.pref==='lefty')setPref('lefty',v==='on');else if(d.pref==='vibrate'){setPref('vibrate',v==='on');if(v==='on')buzz(40)}render();return}
  if(d.edit){setEdit(d.edit as EditorMode);return}
- if(d.build){save.build=d.build as Save['build'];if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);editMode=save.build==='Fixed'?'replace':'place';editor?.reset();persist();render();return}
+ if(d.build){save.build=d.build as Save['build'];undoStack=[];redoStack=[];if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);editMode=save.build==='Fixed'?'replace':'place';editor?.reset();persist();render();return}
  if(d.mode){save.mode.landscape=d.mode as 'auto'|'manual';if(match){match.auto=driving()==='auto';match.input={drive:0,tool:false,boost:false}}held.clear();persist();render();return}
  switch(d.act){
   case'sizeClass':sizePicker=!sizePicker;render();break; // lead v0.1.12
@@ -686,7 +705,7 @@ app.addEventListener('change',e=>{const a=e.target as HTMLSelectElement,k=a.data
  else if(k==='fps')setGraphics({fps:a.value==='on'});
  else if(k==='collision'){collisionDebug.show=a.value==='on';try{localStorage.setItem('crafty-rumble-debug-colliders',a.value)}catch{}}
  else if(k==='hills')setHillsEnabled(a.value==='on'); // ── env: used from the next match ──
- else if(k==='sandbox'){sandbox=a.value==='on';if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);editor?.reset()}
+ else if(k==='sandbox'){sandbox=a.value==='on';if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);undoStack=[];redoStack=[];editor?.reset()} // a different machine: start a fresh undo history
  persist();render()});
 
 // ───────────── Drag a part from the sidebar into the 3D build area ─────────────
@@ -847,7 +866,7 @@ async function init(){
    hint:msg=>{const el=$('editorHint');if(el)el.textContent=msg},
    orbit:(dx,dy)=>{viewGoal=null;if(view){view.yaw+=dx*.012;view.pitch=Math.max(-.3,Math.min(1.35,view.pitch+dy*.009))}},
    pendingChanged:()=>syncGhostPanel(),
-   picked:cell=>{sizeAt=cell?{x:cell.x,y:cell.y,z:cell.z}:null;syncGhostPanel()}, // v0.1.21 Size tool
+   picked:cell=>sizeOpen(cell), // v0.1.21 Size tool (v0.1.23: picking another part keeps the last one's size)
    extra:next=>classIssue(next), // lead v0.1.12: Micro's 10-part budget, build space and banned parts
    why:id=>!available(id)?`${BY_ID[id].name} is locked: reach ${fmt(TROPHY_NEED[BY_ID[id].unlock]??0)} 🏆 on the Trophy Road.`:`You have no ${BY_ID[id].name} left. Buy one in the Shop (${fmt(BY_ID[id].price)} 🪙).`,
    zoom:factor=>{if(view)view.zoom=Math.max(.45,Math.min(2.3,view.zoom*factor))},active:()=>page==='garage'&&!settings});
