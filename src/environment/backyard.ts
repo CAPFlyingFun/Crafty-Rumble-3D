@@ -463,9 +463,10 @@ function creatures(def: EnvironmentDef, r: () => number) {
   if (def.creatures.ladybugs > 1) walkKinds.push("pillbug", "beetle");
   walkKinds.forEach((kind, i) => {
     const m = makeBug(kind, { length: WALK_LEN[kind], seed: i * 5 + 2 });
-    // v0.1.22: a calm walk. The Anthill Airways gait picks a stride of ~0.14 body lengths for a slow bug, which at
-    // our sizes stepped ~5×/s and bobbed ~10×/s (the "shaking"). 0.7 body lengths per step cycle ≈ 1 step/s.
-    m.stride = 0.7;
+    // v0.1.22: a real crawl. The bug kit's procedural tripod gait (front+back legs of one side with the middle leg
+    // of the other) swings each leg forward and LIFTS its foot, then pushes it back planted. A stride of 0.35 body
+    // lengths matches how far a foot pushes back, so the feet don't skate (≈2 steps/s for the ladybug).
+    m.stride = 0.35;
     group.add(m.root);
     walkers.push({ m, x: (r() - 0.5) * 20, dir: r() > 0.5 ? 1 : -1, z: 1.78 + r() * 0.12, ph: r() * 6, speed: kind === "beetle" ? 0.16 : kind === "pillbug" ? 0.12 : 0.22,
       y: NaN, pitch: 0, turnAt: 8 + r() * 20 });
@@ -547,9 +548,10 @@ function creatures(def: EnvironmentDef, r: () => number) {
         b.m.root.rotation.y = b.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
         b.m.root.rotateX(-b.pitch * b.dir);
         animateCreature(b.m, dt, b.speed);
-        // v0.1.22: soften the body bob (the shared gait bobs a fixed 0.04, big on a tiny ladybug)
+        // v0.1.22: crawl, don't bounce — the legs do the walking, so the body stays level (the shared gait adds a
+        // fixed 0.04 body bob, which looked like shaking on our small bugs)
         const bob = b.m.bob, baseY = bob.userData.baseY as number | undefined;
-        if (baseY !== undefined) bob.position.y = baseY + (bob.position.y - baseY) * 0.3;
+        if (baseY !== undefined) bob.position.y = baseY;
       }
       // motes: drift with the wind, bob gently, wrap around the camera's view
       if (dots.visible) {
