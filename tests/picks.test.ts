@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import * as R from '@dimforge/rapier3d-compat';
 await R.init();
-import { partStats, ramPicks, RAM_PICK_ATK, MAX_PICKS, STARTER, copyCells } from '../src/catalog';
+import { partStats, ramPicks, RAM_PICK_ATK, MAX_PICKS, CLASSIC_STARTER as STARTER, copyCells } from '../src/catalog';
 import { partColliders, partOutline, piecePoints } from '../src/collision';
 import { createPart, PICK_SLOTS } from '../src/parts';
 import { Match, STEP } from '../src/simulation';

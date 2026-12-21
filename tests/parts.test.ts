@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import * as R from '@dimforge/rapier3d-compat';
 import * as T from 'three';
-import {HOUSEHOLD, BY_ID, PARTS, STARTER, UNLOCK_TROPHIES, copyCells, ready, validate, wheel, isMotor, isBattery, partStats, type Cell, type PartId} from '../src/catalog';
+import {HOUSEHOLD, BY_ID, PARTS, CLASSIC_STARTER as STARTER, UNLOCK_TROPHIES, copyCells, ready, validate, wheel, isMotor, isBattery, partStats, type Cell, type PartId} from '../src/catalog';
 import {createPart, WHEELS} from '../src/parts';
 import {partCollider} from '../src/collision';
 import {BIG_WHEEL} from '../src/household';

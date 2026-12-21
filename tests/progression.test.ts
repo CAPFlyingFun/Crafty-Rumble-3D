@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as R from '@dimforge/rapier3d-compat';
 import {Match,STEP} from '../src/simulation';
 import {STYLES,setStyle,setAISalt,styleOf,type StyleId} from '../src/ai';
-import {STARTER,ready,validate,BY_ID,fresh,type Cell} from '../src/catalog';
+import {CLASSIC_STARTER as STARTER,ready,validate,BY_ID,fresh,type Cell} from '../src/catalog';
 import {wheelTouch} from '../src/editor';
 import {RIVALS,pickRival,practiceRival,eligibleRivals,setupRival,rivalLevel,partNeed,RIVAL_BY_ID,fairnessIssue,maxBlocks,machinePower,matchRival,POWER_BAND} from '../src/rivals';
 import {migrateProgress,applyMatch,rollChest,openChest,collectChest,rerollChest,openNowCost,chestOdds,DUPLICATE_CAP,PRACTICE_COINS,

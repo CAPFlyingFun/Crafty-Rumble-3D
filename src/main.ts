@@ -352,6 +352,7 @@ let sizePicker=false;
 let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.25',['Battle cameras: Side, Chase, First person, Arena and an optional Director — tap the camera button any time','First person looks out of your real cockpit; optional stabilized view and a camera shake slider (Settings → Controls)','Sit in cockpit (eye button) in the Workshop','New starter machine: the cockpit sits on top at the front so you can see out','Fixed: sound, buttons and other phone settings now stay saved after a reload']],
  ['v0.1.24',['Six cockpits: Starter, Matchbox cab, Bottle-cap bubble, Wedge windshield, Thimble pod, Toy-plane canopy — each built from its real material, with real windows','Rotate tool in the Workshop: turn and tilt any part (model, hitbox and seat follow)','Some rivals now drive the new cockpits','Worn parts shrink their hitboxes too: frayed toothpicks can no longer hit from where their tips used to be']],
  ['v0.1.23',['The core is now the Cockpit: move, swap or remove it like any block (put it back from Frame); parts just need to touch','Undo / Redo buttons in the Workshop','Size tool: − / + preview, ✓ Set keeps it and closes, ✕ puts the old size back']],
  ['v0.1.22',['Fixed: parts were drawn too big (wheels looked oversized and sank into the ground)','Bugs crawl now: legs step in a tripod gait while the body stays level (no more shaking)']],

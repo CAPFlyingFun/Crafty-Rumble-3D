@@ -125,7 +125,7 @@ function seatMark(g:T.Object3D,id:PartId){const o=new T.Object3D();o.name='seat'
  * The CAMERAS code reads it through seatOf() / cellSeat(), or the model's "seat" object.
  */
 export const SEATS:Partial<Record<PartId,{at:[number,number,number];fov:number}>>={
- core:{at:[-.08,.1,0],fov:70},      // centre of the box, eyes level with the front window
+ core:{at:[.2,.1,0],fov:78},        // v0.1.25: close behind the front window (was deep in the box: the window looked tiny)
  matchbox:{at:[-.12,.14,0],fov:60}, // low in the tray, peeking out of the slot
  bubble:{at:[0,-.08,0],fov:100},    // in the middle of the dome: you see everything
  wedge:{at:[-.18,.1,0],fov:75},     // behind the sloped windshield, like a truck driver

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import * as R from '@dimforge/rapier3d-compat';
 import { Match, STEP, lobAngle } from '../src/simulation';
-import { STARTER, copyCells, BY_ID, PARTS, partStats, type PartId, type Cell } from '../src/catalog';
+import { CLASSIC_STARTER as STARTER, copyCells, BY_ID, PARTS, partStats, type PartId, type Cell } from '../src/catalog';
 import { afterDefense, isTool, lightBonus, MAX_PROJECTILES } from '../src/combat';
 import { wearSplit, toughness, materialMass } from '../src/materials';
 import { WEAPONS, reachOf, maxReach, preferredRange } from '../src/weapons/defs';

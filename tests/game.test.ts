@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import * as R from '@dimforge/rapier3d-compat';
 import {Match,STEP,MATCH_SECONDS} from '../src/simulation';
-import {STARTER,copyCells,ready,validate,rank,reward,resultFor,connected,fresh,stats,partStats,BY_ID,type Cell} from '../src/catalog';
+import {CLASSIC_STARTER as STARTER,copyCells,ready,validate,rank,reward,resultFor,connected,fresh,stats,partStats,BY_ID,type Cell} from '../src/catalog';
 import {crashDamage,afterDefense,CRASH_FORCE_THRESHOLD} from '../src/combat';
 await R.init();
 assert.equal(MATCH_SECONDS,120);assert.equal(ready(STARTER),null);
