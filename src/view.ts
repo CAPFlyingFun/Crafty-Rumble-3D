@@ -12,6 +12,7 @@ import { Atmosphere } from './atmosphere';
 // ── weapons: combat effects (sparks, chips, dust, smoke, bands, beams, shake) ──
 import { playFx } from './audio/sound';
 import { CombatFX } from './fx/combatFx';
+import { WearFX } from './fx/wearFx';
 // ── end weapons ──
 // ── env: backyard environment (ground, props, grass, creatures) ──
 import { buildBackdrop, buildHomeDiorama, type Backdrop } from './environment/backyard';
@@ -72,6 +73,8 @@ export class View {
   // ── end sky ──
   // ── weapons: combat effects (replaces the old 12-point spark cloud) ──
   fx = new CombatFX();
+  /** v0.1.19: material wear & damage looks (fraying toothpicks, dents, holes, cracks, debris) */
+  wear = new WearFX();
   // ── end weapons ──
   constructor(public canvas: HTMLCanvasElement) {
     this.renderer = new T.WebGLRenderer({
@@ -105,6 +108,7 @@ export class View {
     this.scene.add(this.workshop, this.environment);
     // ── weapons ──
     this.scene.add(this.fx.group);
+    this.scene.add(this.wear.group);
     // ── end weapons ──
     this.buildWork();
     this.buildEnv();
@@ -127,6 +131,7 @@ export class View {
     if (softChanged) this.scene.traverse((o) => { if (o instanceof T.Mesh) for (const m of [o.material].flat()) m.needsUpdate = true; });
     // other systems' detail follows the preset (lead: wire more here, or have them use perf.onQualityChange)
     this.fx.setQuality(q.particles); // weapons: particles per effect + pool cap (0.3..1)
+    this.wear.setQuality(q.particles); // v0.1.19: fewer wear bits on lower tiers
     this.atmosphere.setQuality(q.level === 'medium' ? 'med' : q.level); // sky: cloud octaves, rain/motes
     this.shadowDirty = true;
   }
@@ -274,6 +279,7 @@ export class View {
     }
     this.match = match;
     this.fx.reset(); // weapons: no leftover sparks from the last fight
+    this.wear.reset(); // v0.1.19: no leftover splinters either
     if (match) {
       this.scene.add(match.scene);
       this.camX = (match.player.x + match.enemy.x) / 2;
@@ -361,6 +367,7 @@ export class View {
     if (this.mode === 'arena') {
       // (fx quality is set from the preset in setQuality(), ui)
       if (this.match) playFx(this.match.fx); // lead v0.1.15: the same notes make the sounds (before the sparks empty the list)
+      this.wear.update(dt, this.match); // v0.1.19: material wear looks (reads hp, never touches physics)
       this.fx.update(dt, this.match, this.renderer.getDrawingBufferSize(this.bufSize).y / (2 * half));
       this.camera.position.x += this.fx.offset.x;
       this.camera.position.y += this.fx.offset.y;
