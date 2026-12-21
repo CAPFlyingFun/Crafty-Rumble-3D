@@ -35,7 +35,7 @@ const dps = NEW.map((id) => partStats(id).dps);
 assert(Math.max(...dps) / Math.min(...dps) > 2.5, 'weapons are deliberately different, not equal');
 
 // ── the original three are untouched (approved v0.1.7 rules) ──
-assert.equal(partStats('ram').dps, 8);
+assert.equal(partStats('ram').dps, 10); // v0.1.21: 1 toothpick × 5 ATK × 2 hits/s (was 4 ATK)
 assert.equal(partStats('drill').dps, 22);
 assert.equal(partStats('saw').dps, 27);
 // v0.1.18 materials replace pierce + clash: only the softer material wears

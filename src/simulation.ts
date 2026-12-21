@@ -14,6 +14,7 @@ import {
   BASE_ENERGY,
   adjacent,
   partStats,
+  ramPicks,
   isMotor, // ── parts ──
   isBattery, // ── parts ──
 } from "./catalog";
@@ -174,6 +175,11 @@ const WHEEL_DENSITY = 10;
 /** lead (v0.1.12): closing speed (m/s) the two machines need for a contact to count as a crash. */
 const CRASH_MIN_CLOSING = 0.35;
 /** lead (v0.1.12): extra ray reach (cells) past a weapon's tip, so touching counts as a hit. */
+/** v0.1.21: a toothpick ram scratches the dirt at most this often (s), wearing this much HP each time */
+const PICK_DIG_EVERY = 0.35,
+  /** a pick tip this close above the ground (m) scratches it */
+  PICK_DIG_NEAR = 0.04,
+  PICK_DIG_WEAR = 0.15;
 const RAY_SLACK = 0.12;
 /** Self-righting: start when tipped more than this angle (radians, ~60°) for longer than RIGHT_DELAY s. */
 const TIP_ANGLE = Math.PI / 3,
@@ -277,7 +283,8 @@ export class Rover {
     for (const cell of copyCells(cells)) {
       const p = BY_ID[cell.id],
         max = p.hp * (1 + 0.22 * ((levels[p.id] || 1) - 1));
-      const mesh = createPart(cell.id);
+      const lvl = levels[p.id] || 1; // v0.1.21: the ram's look and shapes follow its level (1 pick per level)
+      const mesh = createPart(cell.id, lvl);
       if (face < 0) mesh.rotation.y = Math.PI; // the rival faces left
       if (face < 0 && wheel(cell.id)) {
         // rival wheels get blue paint instead of red
@@ -347,7 +354,7 @@ export class Rover {
         mesh.position.set(at.x, at.y, at.z);
         this.chassis.add(mesh);
         // lead (v0.1.12): weapons get one collider per piece; the first is the part's main collider
-        const descs = partColliders(cell.id, face, at);
+        const descs = partColliders(cell.id, face, at, lvl);
         const all = descs.map((d) => world.createCollider(
           d
             .setDensity(p.mass * 4)
@@ -360,7 +367,7 @@ export class Rover {
           this.body,
         ));
         const col = all[0];
-        const outline = partOutline(cell.id, face, at);
+        const outline = partOutline(cell.id, face, at, lvl);
         this.chassis.add(outline);
         this.parts.push({
           cell,
@@ -633,6 +640,8 @@ export class Match {
   auto = true;
   paused = false;
   dirtCooldown = 0;
+  /** v0.1.21: seconds until each ram may scratch the dirt again */
+  pickDig = new Map<Live, number>();
   damageEvents = 0;
   hitPoint = new T.Vector3();
   /** Which machine and part each collider belongs to (collider handle → owner). */
@@ -1057,15 +1066,25 @@ export class Match {
       // ── contact weapons: melee, spin, smash, flipper (v0.1.18: real contact, no damage rays) ──
       /** rival part → how many pieces of this weapon touch it (the fork lands one hit per prong) */
       const hitParts = this.toolContacts(tool, target);
-      // digging still looks along the tool's first ray: a drill or saw pointed at the ground digs
+      const picks = ramPicks(this.levels.get(attacker)?.[tool.cell.id] || 1);
+      // digging still looks along the tool's first ray: a drill or saw pointed at the ground digs.
+      // v0.1.21: toothpicks scratch the dirt too (weaker — see the ram branch further down)
+      const picksDig = tool.cell.id === "ram";
       let ground: T.Vector3 | null = null;
-      if (w.digs) {
+      if (w.digs || picksDig) {
         const r = spec.rays[0],
           origin = worldPoint(tool, r.from),
           hit = this.world.castRay(new R.Ray(origin, forward), (r.length + RAY_SLACK) * CELL, true,
             undefined, undefined, undefined, attacker.body, notMine);
         if (hit && !this.owner.get(hit.collider.handle) && this.terrain.bodies.includes(hit.collider))
           ground = origin.clone().addScaledVector(forward, hit.timeOfImpact);
+      }
+      if (picksDig && !ground) {
+        // the lowest toothpick's tip (cell units, as drawn in parts.ts) dragging along the dirt or a bump
+        const tip = worldPoint(tool, [0.74, picks >= 3 ? -0.2 : 0, 0]);
+        if (tip.y < this.terrain.at(tip.x) + PICK_DIG_NEAR) ground = tip;
+        // …or any toothpick shape physically pressing into the dirt (a bump in the way)
+        else if (this.touchesDirt(tool)) ground = new T.Vector3(tip.x, this.terrain.at(tip.x), tip.z);
       }
       // Land a hit only when the tool is ready (its timer is 0). The ATK is shared between the parts it
       // touches, so a tool never does more than its ATK per hit — except a perRay weapon (fork),
@@ -1075,7 +1094,10 @@ export class Match {
         const bondShare = w.bondShare ?? TOOL_BOND_SHARE,
           hitsTool = w.kind === "spin" || w.kind === "melee";
         for (const [part, pieces] of hitParts) {
-          const share = w.perRay ? Math.min(pieces, spec.rays.length) : 1 / hitParts.size,
+          // v0.1.21: every toothpick of a ram is its own piece and lands its own 5 ATK — a rival part
+          // touched by 2 of your 6 picks takes 2/6 of the ram's ATK (the mount touching counts as one)
+          const share = tool.cell.id === "ram" ? Math.min(pieces, picks) / picks
+              : w.perRay ? Math.min(pieces, spec.rays.length) : 1 / hitParts.size,
             raw = stat.atk * share * lightBonus(part.cell.id, w.lightBonus) * hitLuck(),
             // grinding / stabbing tools: the softer material wears. Smash and flip are impacts: no wear.
             split = hitsTool ? wearSplit(tool.cell.id, part.cell.id) : { target: 1, tool: 0 },
@@ -1112,6 +1134,16 @@ export class Match {
           target.stickyFactor = w.sticky.factor;
           target.stickyWeapon = w.sticky.weapon;
         }
+      }
+      if (ground && picksDig && !w.digs && (this.pickDig.get(tool) ?? 0) <= 0) {
+        // v0.1.21 toothpicks chip the dirt: a much smaller bite than a drill (drill 0.04 every 0.13 s;
+        // picks 0.012–0.03 every 0.35 s, more picks = a wider scratch), and birch on soil wears the
+        // picks a little (0.15 HP a scratch → the stubs slowly get shorter, see fx/wearFx.ts)
+        this.terrain.carve(ground.x, 0.01 + 0.002 * picks);
+        this.pickDig.set(tool, PICK_DIG_EVERY);
+        if (tool.active) tool.hp = Math.max(1, tool.hp - PICK_DIG_WEAR);
+        attacker.energy = Math.max(0, attacker.energy - 0.15);
+        pushFx(this.fx, { kind: "dig", x: ground.x, y: ground.y, z: ground.z, dir: Math.sign(forward.x) || 1, power: 0.35, color: 0x8a6a45 });
       }
       if (ground && w.digs && this.dirtCooldown <= 0) {
         this.terrain.carve(ground.x);
@@ -1294,6 +1326,20 @@ export class Match {
    * v0.1.18: which rival parts this weapon is REALLY touching (physics contacts), and with how many of
    * its pieces (each toothpick / prong is its own shape). Replaces the old damage rays.
    */
+  /** v0.1.21: is any piece of this tool (a toothpick) touching the ground's collision shape right now? */
+  touchesDirt(tool: Live) {
+    let hit = false;
+    for (const mine of [tool.collider, ...(tool.pieces ?? [])]) {
+      this.world.contactPairsWith(mine, (other) => {
+        if (hit || !this.terrain.bodies.includes(other)) return;
+        this.world.contactPair(mine, other, (man) => {
+          if (man.numContacts() > 0) hit = true;
+        });
+      });
+      if (hit) break;
+    }
+    return hit;
+  }
   toolContacts(tool: Live, target: Rover) {
     const hits = new Map<Live, number>();
     for (const mine of [tool.collider, ...(tool.pieces ?? [])]) {
@@ -1356,6 +1402,7 @@ export class Match {
     this.time = Math.max(0, this.time - dt);
     this.lastHit = Math.max(0, this.lastHit - dt);
     this.dirtCooldown -= dt;
+    for (const [k, v] of this.pickDig) this.pickDig.set(k, v - dt);
     this.player.drive(
       this.auto ? this.ai(this.player, this.enemy, dt) : this.input,
       dt,
