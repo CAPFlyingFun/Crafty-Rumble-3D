@@ -1,4 +1,5 @@
 // Tests for agent ai: rival roster, fighting styles, rewards, chests, missions, save migration.
+import {setLuckSeed} from '../src/weapons/luck';
 import assert from 'node:assert/strict';
 import * as R from '@dimforge/rapier3d-compat';
 import {Match,STEP} from '../src/simulation';
@@ -58,7 +59,8 @@ for(const id of ['balanced','feinter','berserker'] as StyleId[]){const t={VICTOR
  console.log('mirror',id,t,'s',Math.round(shortest),'-',Math.round(longest));
  assert(t.VICTORY<=5&&t.DEFEAT<=5,`${id} mirror is not one-sided`);assert(shortest>=20&&longest<=121,`${id} matches have a sane length`)}
 // same seed → same result (deterministic per match seed)
-{const run=()=>{setAISalt(4242);const m=new Match(STARTER,{});setStyle(m.enemy,'feinter');for(let i=0;i<60*20;i++)m.tick(STEP);const x=[m.player.x,m.enemy.x,m.damageEvents];m.dispose();return x};assert.deepEqual(run(),run(),'AI is deterministic per seed')}
+// v0.1.24: seed the hit luck too — worn hitboxes (rebuilt as parts wear) now make luck matter to the replay
+{const run=()=>{setAISalt(4242);setLuckSeed(4242);const m=new Match(STARTER,{});setStyle(m.enemy,'feinter');for(let i=0;i<60*20;i++)m.tick(STEP);const x=[m.player.x,m.enemy.x,m.damageEvents];m.dispose();return x};assert.deepEqual(run(),run(),'AI is deterministic per seed')}
 
 // ── Rewards math ──
 {const s=newSave();const r=applyMatch(s,{result:'VICTORY',damage:400,partsBroken:3,ko:false,rivalId:'sugar-rush'},day);

@@ -929,6 +929,15 @@ export class Match {
    * the same way, so a frayed toothpick ram can't hit from where its tips USED to be. Only shapes that change
    * size do this (splinter tools, crumbling blocks, dented / holed faces); wheels keep their round disc.
    */
+  /** Parts whose wear step may have changed; rebuilt at the start of the next tick (not while contacts are being read). */
+  private wornQueue = new Map<Live, Rover>();
+  private flushWear() {
+    if (!this.wornQueue.size) return;
+    // a fixed order (player then rival, in part order) keeps replays deterministic
+    for (const rover of [this.player, this.enemy])
+      for (const part of rover.parts) if (this.wornQueue.get(part) === rover) this.rewear(rover, part);
+    this.wornQueue.clear();
+  }
   rewear(rover: Rover, part: Live) {
     if (!part.active || part.wheelBody) return;
     const fails = materialOf(part.cell.id).fails;
@@ -980,7 +989,7 @@ export class Match {
     if (!part.active || !(dmg > 0)) return 0;
     const real = Math.min(part.hp, afterDefense(part.cell.id, dmg, armorPierce));
     part.hp = Math.max(0, part.hp - real);
-    this.rewear(rover, part); // v0.1.24: a worn part's hitbox shrinks like its model
+    this.wornQueue.set(part, rover); // v0.1.24: its hitbox shrinks like its model (rebuilt next tick, never mid-contact)
     this.damageEvents++;
     this.lastHit = 0.14;
     this.hitPoint.copy(rover.position(part));
@@ -1457,6 +1466,7 @@ export class Match {
   tick(dt = STEP) {
     for (const r of [this.player, this.enemy]) r.clashAge += dt;
     if (this.paused) return;
+    this.flushWear();
     if (this.result) {
       // The fight is decided: no more damage, both machines roll to a stop and loose parts finish falling.
       this.finish += dt;

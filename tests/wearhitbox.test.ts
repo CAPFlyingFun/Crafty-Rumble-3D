@@ -20,7 +20,7 @@ const m = new Match(copyCells(STARTER), { ram: 5 }, 1, copyCells(STARTER));
 const ram = (m.player as any).parts.find((p: any) => p.cell.id === 'ram');
 assert.ok(ram, 'the starter has a toothpick ram');
 const pieces0 = 1 + (ram.pieces?.length ?? 0), full = reach(ram);
-m.damage(m.player, ram, ram.max * 0.65); // well worn (wear step 3)
+m.damage(m.player, ram, ram.max * 0.65); m.tick(); // well worn (wear step 3); the hitbox is rebuilt on the next tick
 assert.equal(ram.wearStep, 3, 'the ram reached wear step 3');
 const worn = reach(ram);
 assert.ok(worn < full - 0.02, `the worn ram's hitbox is shorter (${full.toFixed(3)} → ${worn.toFixed(3)})`);
@@ -30,6 +30,6 @@ for (const c of [ram.collider, ...ram.pieces]) assert.ok((m as any).owner.get(c.
 const sugarCells = copyCells(STARTER).concat([{ id: 'sugar', x: -1, y: 1, z: 0 } as any]);
 const m2 = new Match(sugarCells, {}, 1, copyCells(STARTER));
 const sugar = (m2.player as any).parts.find((p: any) => p.cell.id === 'sugar');
-if (sugar) { const a = reach(sugar); m2.damage(m2.player, sugar, sugar.max * 0.85); assert.ok(reach(sugar) < a, 'a crumbling sugar cube shrinks'); }
+if (sugar) { const a = reach(sugar); m2.damage(m2.player, sugar, sugar.max * 0.85); m2.tick(); assert.ok(reach(sugar) < a, 'a crumbling sugar cube shrinks'); }
 m.dispose(); m2.dispose();
 console.log('PASS: worn parts shrink their hitboxes with the model (frayed toothpicks, crumbling sugar)');
