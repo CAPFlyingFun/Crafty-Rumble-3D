@@ -38,7 +38,7 @@ await R.init();
   const cap = (m: Match) => (m.player as any).parts.find((p: any) => p.cell.id === 'cap');
   assert.ok(Math.abs(cap(b).wheelBody.mass() / cap(a).wheelBody.mass() - 8) < 0.05, 'wheel weight × 8 at 2×');
   assert.ok(Math.abs(cap(b).max / cap(a).max - 4) < 1e-9, 'wheel HP × 4 at 2×');
-  assert.equal(cap(b).mesh.scale.x, 2, 'the model is drawn at 2×');
+  assert.ok(Math.abs(cap(b).mesh.scale.x / cap(a).mesh.scale.x - 2) < 1e-9, 'the model is drawn 2× its normal size (v0.1.22: on top of the grid scale)');
   // the machine spawns high enough that the big wheels start above the ground
   assert.ok(cap(b).wheelBody.translation().y > WHEELS.cap!.radius * 0.56 * 2, 'big wheels spawn above the floor');
   a.dispose(); b.dispose();
