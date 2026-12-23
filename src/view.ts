@@ -374,7 +374,12 @@ export class View {
     const m = this.match!, me = m.player, p = me.body.translation(), f = me.facing || 1;
     if (this.shot === 'chase') {
       const k = this.chaseReady ? Math.min(1, dt * 5) : 1;
-      this.chaseAt.lerp(this.tmpV.set(p.x - f * 3.3, p.y + 1.25, p.z + 1.5), k);
+      this.tmpV.set(p.x - f * 3.3, p.y + 1.25, p.z + 1.5);
+      // v0.1.28: with a bulldozer right behind you, the camera goes over its blade instead of inside its engine
+      const back = m.terrain.half - 0.3, bump = Math.max(0, -(p.x - f * 3.3) * f - back);
+      this.tmpV.x += f * bump * 0.55;
+      this.tmpV.y += Math.min(1.5, bump * 1.1);
+      this.chaseAt.lerp(this.tmpV, k);
       this.chaseLook.lerp(this.tmpV2.set(p.x + f * 2.6, p.y + 0.3, p.z * 0.5), k);
       this.chaseReady = true;
       this.pcam.position.copy(this.chaseAt);

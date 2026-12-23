@@ -29,7 +29,7 @@ import {collisionDebug} from './collision';
 import {hillsEnabled,setHillsEnabled} from './environment/hills';
 // ── lead (v0.1.12): machine size classes (Micro / Small playable; Medium+ coming soon) ──
 // ── lead (v0.1.15): sound & music, and phone preferences (controls / sound) ──
-import {unlock as unlockAudio,setVolumes,setMusic,sfx} from './audio/sound';
+import {unlock as unlockAudio,setVolumes,setMusic,setEngine,sfx} from './audio/sound';
 import {getPrefs,setPref,applyBodyPrefs,canVibrate,buzz} from './prefs';
 import {SIZE_CLASSES,SIZE_BY_ID,validateClass,classPlayable,DEFAULT_CLASS,type SizeClassId} from './sizeclass';
 // ── end env ──
@@ -352,6 +352,7 @@ let sizePicker=false;
 let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.28',['Two big toy bulldozers replace the wooden crates at the ends of the arena','After 12 seconds they drive toward each other and push the machines together, so there is nowhere to hide','Rivals know their room is shrinking and push out when a blade is behind them']],
  ['v0.1.27',['Fights are decisive again: hits land the moment two parts touch (many were being missed)','A blow on a weapon now shakes the block that holds it, so machines really come apart','Real sizes: sugar cubes, corks, erasers, toy bricks and rubber bands are their true size, with little toothpick pegs','Fairer rivals early on, and no more waiting around when both batteries are flat']],
  ['v0.1.26',['Ant farm: a living colony behind the glass digs tunnels, carries crumbs and tends its nest','Ants scatter from crashes and digging; deep craters open new doorways; machines on a doorway send them back inside']],
  ['v0.1.25',['Battle cameras: Side, Chase, First person, Arena and an optional Director — tap the camera button any time','First person looks out of your real cockpit; optional stabilized view and a camera shake slider (Settings → Controls)','Sit in cockpit (eye button) in the Workshop','New starter machine: the cockpit sits on top at the front so you can see out','Fixed: sound, buttons and other phone settings now stay saved after a reload']],
@@ -639,7 +640,7 @@ function start(test=false,practiceRun=false){editor?.reset();if(!readyPhysics||!
   rival.playerPower=machinePower(me.cells,me.levels);
   match=new Match(blueprint(),save.levels,1,rival.cells,rival.levels);setStyle(match.enemy,rival.style)}
  // ── end ai ──
- match.auto=driving()==='auto';rewarded=false;view.setMatch(match);intro={start:performance.now(),test,key:''};page='arena';render()}
+ match.auto=driving()==='auto';rewarded=false;dozersShown=false;view.setMatch(match);intro={start:performance.now(),test,key:''};page='arena';render()}
 function leave(to:Page='home'){intro=null;if(match){view?.setMatch(null);match=null}testDrive=false;page=to}
 // ── ai: chests, missions, deals and match rewards (rules in src/progression.ts) ──
 const COMMANDER_IDS=COMMANDERS.map(c=>c.id);
@@ -821,7 +822,10 @@ function boostRing(){const b=$('boostBtn');if(!b||!match)return;const e=match.pl
 // ───────────── Finish moment ─────────────
 // When a fight is decided, the world keeps moving for FINISH_SHOW seconds (the broken weapon falls,
 // machines roll to a stop) under a big banner, so you SEE why it ended before the results card.
-const FINISH_SHOW=1.6;let koShown=false;
+const FINISH_SHOW=1.6;let koShown=false,dozersShown=false;
+/** v0.1.28: "the arena is shrinking" sign, shown once when the bulldozers start rolling. */
+function dozerWarning(){const scr=document.querySelector('.arena');if(!scr)return;sfx.bulldozers();const el=document.createElement('div');el.className='dozer-sign';el.setAttribute('role','status');
+ el.innerHTML='<b>BULLDOZERS MOVING IN</b><small>The arena is shrinking!</small>';scr.appendChild(el);el.addEventListener('animationend',()=>el.remove());setTimeout(()=>el.remove(),3400)}
 function ko(){const scr=document.querySelector('.arena');if(!scr||!match)return;const r=match.result,el=document.createElement('div');
  el.className=`ko-banner lil ${r==='VICTORY'?'win':r==='DEFEAT'?'lose':'draw'}`;
  if(r)sfx.result(r); // lead v0.1.15
@@ -887,9 +891,12 @@ let firstFrame:(()=>void)|null=null;
 function loop(now:number){const dt=Math.min(.12,(now-last)/1000);last=now;perfFrame(now);if(firstFrame&&view&&canvas.isConnected){const f=firstFrame;firstFrame=null;requestAnimationFrame(()=>f())}
  if(match&&page==='arena'&&intro){updateIntro(now,dt);accum=0}
  else if(match&&page==='arena'){accum+=dt;let steps=0;while(accum>=STEP&&steps<7){match.tick(STEP);accum-=STEP;steps++}
+  if(match.terrain.closing&&!dozersShown&&!match.result){dozersShown=true;dozerWarning()} // v0.1.28
   if(match.result&&!koShown){koShown=true;ko()}
   if(match.result&&!rewarded&&match.finish>=FINISH_SHOW){payout();render()}
   buzzOnHit();damageNumbers();if(now-lastHud>120){hud();boostRing();lastHud=now}}
+ // v0.1.28: the bulldozers' engines, louder as the blades close in on the fight
+ setEngine(match&&page==='arena'&&!intro&&!match.paused&&!match.result&&match.terrain.closing?.25+.75*(1-(match.terrain.half-2)/12)*Math.min(1,.4+Math.abs(match.terrain.dozeSpeed)*3):0);
  if(page==='garage'){easeView(dt);if(sitting&&view)view.sitCell=blueprint().find(c=>isCockpit(c.id))??null; // v0.1.25 (follows Move / Size)
   if(view&&canvas.isConnected)view.render(now);drawGizmo()}else if(view&&canvas.isConnected)view.render(now);requestAnimationFrame(loop)}
 // ── lead (v0.1.15): phone prefs on <body>, sound volumes, and audio unlocked by the first tap ──

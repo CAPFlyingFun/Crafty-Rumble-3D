@@ -24,7 +24,7 @@ import {
 } from "./catalog";
 import { createPart, rotQuat, TOOLS, WHEELS } from "./parts";
 import { addPegs, fitMachine } from "./snug";
-import { Terrain, seed } from "./terrain";
+import { ARENA_HALF, Terrain, seed } from "./terrain";
 // ── env: experimental hills arena (opt-in in Settings; flat arena otherwise) ──
 import { createTerrain } from "./environment/hills";
 // ── end env ──
@@ -269,6 +269,27 @@ export class Rover {
    * (toward the player's wall). No two toy motors are exactly alike, so now it can go either way.
    */
   form = 1;
+  /** Has been on its nose, tail or roof for a moment. */
+  get isTipped() {
+    return this.tipped > 0.3 || this.righting;
+  }
+  /** v0.1.28: where the arena's end walls (the bulldozers' blades) are now, for the AI. */
+  wallHalf = ARENA_HALF;
+  /**
+   * v0.1.28: how long this machine is, nose to tail, weapon tips included. Measured as if it stood on its
+   * wheels, so a machine that got tipped onto its nose still keeps enough room between the blades to come down.
+   */
+  length() {
+    let lo = Infinity, hi = -Infinity;
+    for (const p of this.active) {
+      const x = p.cell.x * CELL, s = cellScale(p.cell), r = (WHEELS[p.cell.id]?.radius ?? 0.5) * CELL * s;
+      lo = Math.min(lo, x - r);
+      hi = Math.max(hi, x + r);
+      // the weapon's tip (long-range weapons' rays go on for metres: only count the part itself)
+      if (isTool(p.cell.id)) hi = Math.max(hi, x + Math.min(1.7, Math.max(0.5, ...(TOOLS[p.cell.id]?.rays.map((q) => q.from[0] + q.length) ?? [0]))) * CELL * s);
+    }
+    return lo < hi ? hi - lo : 0;
+  }
   energy = 100;
   maxEnergy = 100;
   facing: number;
@@ -584,11 +605,13 @@ export class Rover {
       // the longer the machine stays stuck, plus a little damping so it doesn't overshoot.
       const dir = a > 0 ? -1 : 1,
         m = this.mass(),
-        strength = 5 + 10 * Math.min(1, (this.tipped - RIGHT_DELAY) / 2),
+        // v0.1.28: still on end after 3 s, jammed against the rival or a blade? Heave harder and harder.
+        jam = 30 * Math.max(0, Math.min(1, (this.tipped - 3) / 3)),
+        strength = 5 + 10 * Math.min(1, (this.tipped - RIGHT_DELAY) / 2) + jam,
         // past the halfway point gravity helps, so push softly and brake the spin harder (no overshoot)
         nearlyUp = Math.abs(a) < Math.PI / 2;
       const twist = nearlyUp
-        ? dir * 1.5 - this.body.angvel().z * 3
+        ? dir * (1.5 + jam) - this.body.angvel().z * 3
         : dir * strength - this.body.angvel().z * 0.8;
       this.body.addTorque({ x: 0, y: 0, z: twist * m }, true);
     }
@@ -1193,7 +1216,7 @@ export class Match {
           aim = aimOf(tool), // v0.1.24: a drill turned to point down digs straight down
           hit = this.world.castRay(new R.Ray(origin, aim), (r.length + RAY_SLACK) * CELL * cellScale(tool.cell), true,
             undefined, undefined, undefined, attacker.body, notMine);
-        if (hit && !this.owner.get(hit.collider.handle) && this.terrain.bodies.includes(hit.collider))
+        if (hit && !this.owner.get(hit.collider.handle) && this.terrain.bodies.includes(hit.collider) && !this.terrain.isWall(hit.collider))
           ground = origin.clone().addScaledVector(aim, hit.timeOfImpact);
       }
       if (picksDig && !ground) {
@@ -1453,7 +1476,7 @@ export class Match {
     let hit = false;
     for (const mine of [tool.collider, ...(tool.pieces ?? [])]) {
       this.world.contactPairsWith(mine, (other) => {
-        if (hit || !this.terrain.bodies.includes(other)) return;
+        if (hit || !this.terrain.bodies.includes(other) || this.terrain.isWall(other)) return;
         this.world.contactPair(mine, other, (man) => {
           if (man.numContacts() > 0) hit = true;
         });
@@ -1545,6 +1568,10 @@ export class Match {
       this.terrain,
     );
     this.enemy.drive(this.ai(this.enemy, this.player, dt), dt, this.terrain);
+    // v0.1.28: the bulldozers close in
+    this.terrain.closeIn(this.elapsed, dt, this.player.length() + this.enemy.length(),
+      Math.max(-1, ...[this.player, this.enemy].map((r) => (r.isTipped ? Math.abs(r.x) : -1))));
+    this.player.wallHalf = this.enemy.wallHalf = this.terrain.half;
     this.world.step(this.events);
     // tool hits: each machine's tool timers tick down in its own strike() call
     this.beams.length = 0; // weapons: beams are redrawn every step
