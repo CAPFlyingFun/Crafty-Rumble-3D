@@ -14,13 +14,15 @@ assert.ok(!STARTER.some((c) => c.y === pit.y && c.z === pit.z && c.x > pit.x), '
 const m = new Match(copyCells(STARTER), {}, 1, copyCells(STARTER));
 m.auto = true;
 const x0 = m.player.x;
-let flipped = false;
+let flipped = false,
+  furthest = x0; // how far forward it got (v0.1.28: the shoving match afterwards can go either way)
 for (let i = 0; i < 60 * 30 && !m.result; i++) {
   m.tick(STEP);
+  furthest = Math.max(furthest, m.player.x);
   const q = (m.player as any).body.rotation(), up = 1 - 2 * (q.x * q.x + q.z * q.z); // world-up · body-up
   if (up < 0) flipped = true;
 }
-assert.ok(m.player.x - x0 > 1.5, 'the starter drives toward the rival');
+assert.ok(furthest - x0 > 1.5, 'the starter drives toward the rival');
 assert.ok(!flipped, 'the top-heavy cab does not flip the starter in a normal fight');
 m.dispose();
 console.log('PASS: new starter — cockpit on top at the front, clear first-person view, drives and fights');
