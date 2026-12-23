@@ -69,7 +69,7 @@ export const RIVALS: RivalDef[] = [
     cells: [c('matchbox', 0, 0), c('cardboard', -1, 0), c('cardboard', 1, 0), c('battery', 0, 1), c('motor', -1, 1), c('ram', 2, 0), ...wheels4('cap')],
   },
   {
-    id: 'pencil-pusher', name: 'Pencil Pusher', style: 'feinter', minTrophies: 30, maxTrophies: 400, color: '#ffd866',
+    id: 'pencil-pusher', name: 'Pencil Pusher', style: 'feinter', minTrophies: 0, maxTrophies: 400, color: '#ffd866',
     taunt: 'Made you flinch!',
     // A long craft-stick nose: the ram reaches you a block earlier.
     cells: [c('core', 0, 0), c('stick', -1, 0), c('stick', 1, 0), c('stick', 2, 0), c('ram', 3, 0), c('battery', 0, 1), c('motor', -1, 1), ...wheels4('cap')],
@@ -285,6 +285,8 @@ export function machinePower(cells: Cell[], levels: Partial<Record<PartId, numbe
 }
 /** Matchmaking band: rivals within ±15% of your power (Craft Clash-style 2× mismatches never happen). */
 export const POWER_BAND = 0.15;
+/** v0.1.27: a rival may be a bit weaker than that (25%), so Cardboard Carl keeps showing up and early fights vary more. */
+export const POWER_BAND_BELOW = 0.25;
 /** On a loss streak, aim this far under your power. */
 export const LOSS_POWER = 0.88;
 /**
@@ -344,7 +346,7 @@ export function matchRival(
     return best;
   });
   const off = (o: RivalSetup) => Math.abs(o.power / Math.max(1, target) - 1);
-  let fits = options.filter((o) => off(o) <= POWER_BAND);
+  let fits = options.filter((o) => off(o) <= (o.power < target ? POWER_BAND_BELOW : POWER_BAND));
   // On a loss streak, nobody stronger than you.
   if (lossStreak >= LOSS_HELP) fits = fits.filter((o) => o.power <= playerPower);
   if (!fits.length) {

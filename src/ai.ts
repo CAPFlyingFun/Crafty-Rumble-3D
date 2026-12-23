@@ -309,7 +309,8 @@ export function think(
   if (energy < LOW_ENERGY) {
     if (inContact) return { drive: 0, tool: toolOn, boost: false }; // hold still, let the tool work
     // creep in slowly if the enemy is near, otherwise wait for them to come to us
-    return { drive: gap < 3 ? dir * 0.6 : 0, tool: toolOn, boost: false };
+    // (v0.1.27: a rival with even less energy won't come to us, so go and finish it)
+    return { drive: gap < 3 || other.energy <= rover.energy ? dir * 0.6 : 0, tool: toolOn, boost: false };
   }
 
   // ── weapons: ranged weapons (rubber-band shooter, magnifier beam) hang back at their favourite gap ──

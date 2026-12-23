@@ -47,7 +47,14 @@ export const WEAR_BACK = 0.3;
  * Weapons are the sturdy business end of a machine (thick, braced, built to take it): grinding on a
  * rival's WEAPON does this share. Keeps weapon-vs-weapon fights near the old 30–90 s.
  */
-export const WEAPON_GUARD = 0.75;
+export const WEAPON_GUARD = 0.5;
+/**
+ * v0.1.27 MOUNT SHOCK: a hit on a weapon doesn't stop at the weapon. The push travels down its shaft into the
+ * block it's bolted to, so that block takes this share of the hit too (even when the weapon itself is too hard
+ * to scratch: a toothpick can't dent a steel fork, but it still rattles the wood holding it).
+ * Before this, nose-to-nose machines only ever wore down each other's weapons and nothing else ever broke.
+ */
+export const MOUNT_SHOCK = 0.4;
 /**
  * Crashes are not equal: the machine that drives INTO the other (the faster one closing in) takes only
  * this share of the crash damage, like a real rammer. A rammer hitting with its RAM part does

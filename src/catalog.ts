@@ -296,6 +296,21 @@ export const isMotor = (id: PartId) => (BY_ID[id]?.power || 0) > 0;
 /** Stores energy (batteries, fuel). */
 export const isBattery = (id: PartId) => (BY_ID[id]?.energyCap || 0) > 0;
 // ───────────── end parts ─────────────
+/**
+ * v0.1.27 real sizes: how much of its grid cell a loose object really fills (length, height, width).
+ * One cell = a 3 cm toy wood block. Anything not listed fills its cell (blocks, armor plates) or sits in a
+ * mount that does (motors, batteries, weapons). Models, hitboxes and weight all follow this.
+ */
+export const PART_SIZE: Partial<Record<PartId, [number, number, number]>> = {
+  sugar: [0.56, 0.56, 0.56], // a sugar cube is about 1.6 cm: just over half a wood block
+  cork: [0.8, 0.8, 0.8], // a bottle cork is about 2.4 cm across
+  band: [0.78, 0.78, 0.78], // a wound-up bundle of rubber bands
+  lego: [1, 0.7, 1], // a big 2×2 toy brick: 3.2 cm wide but only 2 cm tall
+  eraser: [1, 0.5, 0.72], // a flat, long eraser
+};
+export const partSize = (id: PartId): [number, number, number] => PART_SIZE[id] ?? [1, 1, 1];
+/** Share of a full cell's volume a part fills (1 = the whole cell). */
+export const partVolume = (id: PartId) => partSize(id).reduce((a, b) => a * b, 1);
 /** v0.1.18: every part's weight now comes from its real material (density × how solid it is, see materials.ts). */
 for (const part of PARTS) part.mass = materialMass(part.id);
 export const BY_ID = Object.fromEntries(PARTS.map((p) => [p.id, p])) as Record<PartId, Part>;
@@ -359,7 +374,7 @@ export const STARTER: Cell[] = [
   { id: 'stick', x: -1, y: 0, z: 0 },
   { id: 'wood', x: 1, y: 0, z: 0 }, // v0.1.7: sturdy wood block holds the ram + front wheels (was sugar)
   { id: 'core', x: 1, y: 1, z: 0 }, // the Starter cockpit, on the wood block, nothing in front of its window
-  { id: 'motor', x: -1, y: 1, z: 0 },
+  { id: 'motor', x: 0, y: 1, z: 0 }, // v0.1.27: right behind the cockpit, so losing the wood block doesn't drop the whole machine
   { id: 'ram', x: 2, y: 0, z: 0 },
   ...[-1, 1].flatMap((x) => [-1, 1].map((z) => ({ id: 'cap' as const, x, y: 0, z }))),
 ];

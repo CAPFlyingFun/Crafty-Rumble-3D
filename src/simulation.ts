@@ -20,13 +20,15 @@ import {
   isMotor, // ── parts ──
   isBattery, // ── parts ──
   isCockpit, // v0.1.24
+  partVolume, // v0.1.27
 } from "./catalog";
 import { createPart, rotQuat, TOOLS, WHEELS } from "./parts";
+import { addPegs, fitMachine } from "./snug";
 import { Terrain, seed } from "./terrain";
 // ── env: experimental hills arena (opt-in in Settings; flat arena otherwise) ──
 import { createTerrain } from "./environment/hills";
 // ── end env ──
-import { partCollider, partColliders, partOutline, collisionDebug, type WearShape } from "./collision";
+import { partCollider, partColliders, partOutline, collisionDebug, HIT_INSET, type WearShape } from "./collision";
 import { wearStep, WEAR_STEPS } from "./fx/wearFx";
 import {
   afterDefense,
@@ -51,6 +53,7 @@ import {
   WEAR_BACK,
   JOINT_FLOOR,
   WEAPON_GUARD,
+  MOUNT_SHOCK,
 } from "./combat";
 // ── weapons: weapon behaviours + effect events (v0.1.11) ──
 import { WEAPONS, type WeaponFx } from "./weapons/defs";
@@ -60,15 +63,22 @@ import { hitLuck, luck } from "./weapons/luck";
 import { think } from "./ai";
 import { toughness, wearSplit, jointGlue, materialOf } from "./materials";
 /**
- * v0.1.24: a contact only counts when the shapes REALLY touch. Rapier also reports "about to touch" points a
+ * v0.1.24: a contact only counts when the parts REALLY touch. Rapier also reports "about to touch" points a
  * little apart (its prediction distance); counting those made hits land with a visible gap.
+ * v0.1.27: "touch" is measured on the MODELS you see. Each hitbox sits HIT_INSET inside its model, so two
+ * models meet when their hitboxes are still 2 × HIT_INSET apart. (v0.1.24 used 0.002, and the physics engine
+ * holds pressing shapes further apart than that, so most real hits were thrown away and fights ran to time-up.)
  */
-const TOUCH_DIST = 0.002;
+const TOUCH_DIST = 2 * HIT_INSET;
 function touchingNow(man: R.TempContactManifold) {
   for (let i = 0; i < man.numContacts(); i++) if (man.contactDist(i) <= TOUCH_DIST) return true;
   return false;
 }
 
+/** v0.1.27: both machines out of energy for this long → the fight is decided on HP. */
+export const FLAT_SECONDS = 2.5;
+/** v0.1.27: each machine's motors run up to this much stronger or weaker in a match. */
+const MOTOR_LUCK = 0.05;
 export const MATCH_SECONDS = 120,
   STEP = 1 / 60;
 export interface Input {
@@ -137,7 +147,7 @@ interface Debris {
   time: number;
   /** Destroyed parts (HP 0) crumble: they shrink away over BREAK_TIME s instead of lying around. */
   shrink?: number;
-  scale?: number;
+  scale?: T.Vector3;
   /** v0.1.24: the part's own turn on the machine (rotation / rival facing), kept while it falls */
   turn?: T.Quaternion;
 }
@@ -253,6 +263,12 @@ export class Rover {
   chassis = new T.Group();
   parts: Live[] = [];
   body: R.RigidBody;
+/**
+   * v0.1.27: how strong this machine's motors feel in this match (1 ± MOTOR_LUCK). Two identical machines shoving
+   * nose to nose are a perfect deadlock, and tiny rounding errors in the physics always tipped it the same way
+   * (toward the player's wall). No two toy motors are exactly alike, so now it can go either way.
+   */
+  form = 1;
   energy = 100;
   maxEnergy = 100;
   facing: number;
@@ -299,7 +315,8 @@ export class Rover {
         .setCcdEnabled(true),
     );
     this.root.add(this.chassis);
-    for (const cell of copyCells(cells)) {
+    const fits = fitMachine(cells, face); // v0.1.27: small parts sit snug against their neighbour
+    for (const [i, cell] of copyCells(cells).entries()) {
       // v0.1.21 resize: size = this part's scale (1 = normal). A thicker part is sturdier: HP × s².
       // (Weight needs no extra code: the collider's density stays the same and its volume grows × s³.)
       const size = cellScale(cell),
@@ -328,10 +345,11 @@ export class Rover {
         });
       }
       // The part's spot on the machine (mirrored in x for the rival), in physics units.
+      const off = fits[i].offset;
       const at = {
-        x: cell.x * CELL * face,
-        y: cell.y * CELL,
-        z: cell.z * CELL,
+        x: (cell.x + off[0]) * CELL * face,
+        y: (cell.y + off[1]) * CELL,
+        z: (cell.z + off[2]) * CELL,
       };
       if (WHEELS[cell.id]) {
         // ── round wheel: its own body + hinge to the chassis ──
@@ -379,12 +397,13 @@ export class Rover {
       } else {
         // ── every other part (tracks included): a collision shape on the chassis body ──
         mesh.position.set(at.x, at.y, at.z);
+        addPegs(mesh, fits[i], face);
         this.chassis.add(mesh);
         // lead (v0.1.12): weapons get one collider per piece; the first is the part's main collider
         const descs = partColliders(cell.id, face, at, lvl, size, turnR);
         const all = descs.map((d) => world.createCollider(
           d
-            .setDensity(p.mass * 4)
+            .setDensity((p.mass / partVolume(cell.id)) * 4) // v0.1.27: a small object's weight is packed in less space
             .setFriction(
               wheel(cell.id)
                 ? stat(cell.id, "grip", DEFAULT_GRIP[cell.id] ?? 1.4)
@@ -494,7 +513,7 @@ export class Rover {
       0,
     );
     const torque = wheels.length
-      ? (power * TORQUE_PER_POWER * gum) / wheels.length
+      ? (power * TORQUE_PER_POWER * gum * this.form) / wheels.length
       : 0;
     for (const w of wheels) {
       // a resized wheel rolls on its real (scaled) radius: same motor torque, so a 2× wheel pushes with
@@ -649,8 +668,8 @@ export function lobAngle(dx: number, dy: number, speed: number, g: number) {
 export class Match {
   world = new R.World({ x: 0, y: -9.81, z: 0 });
   terrain: Terrain;
-  player: Rover;
-  enemy: Rover;
+  player!: Rover;
+  enemy!: Rover;
   scene = new T.Group();
   debris: Debris[] = [];
   time = MATCH_SECONDS;
@@ -728,11 +747,16 @@ export class Match {
       Object.assign(rivalLevels, rivalLevelsIn);
     }
     // ── end ai ──
-    this.player = new Rover(this.world, cells, -4.6, 1, levels);
-    this.enemy = new Rover(this.world, enemy, 4.6, -1, rivalLevels);
+    // v0.1.27: the physics engine solves machines in the order they were built, which gives the later one a
+    // slightly stronger shove. A coin flip decides who is built first, so neither side always gets it.
+    const you = () => (this.player = new Rover(this.world, cells, -4.6, 1, levels)),
+      foe = () => (this.enemy = new Rover(this.world, enemy, 4.6, -1, rivalLevels));
+    if (luck() < 0.5) (you(), foe());
+    else (foe(), you());
     for (const rover of [this.player, this.enemy])
       for (const part of rover.parts)
         for (const c of [part.collider, ...(part.pieces ?? [])]) this.owner.set(c.handle, { rover, part });
+    for (const r of [this.player, this.enemy]) r.form = 1 + (luck() * 2 - 1) * MOTOR_LUCK;
     this.levels.set(this.player, levels);
     this.levels.set(this.enemy, rivalLevels);
     // Crash damage: ask the physics engine to report contacts on every machine part whose force is
@@ -1029,7 +1053,7 @@ export class Match {
       const d = this.debris[this.debris.length - 1];
       if (d) {
         d.shrink = BREAK_TIME;
-        d.scale = d.mesh.scale.x;
+        d.scale = d.mesh.scale.clone(); // (x, y, z: a flat eraser stays flat while it crumbles)
         d.time = Math.min(d.time, BREAK_TIME);
       }
       this.dropLoose(rover);
@@ -1200,6 +1224,11 @@ export class Match {
           const armed = isTool(part.cell.id);
           if (armed) attacker.clashAge = 0; // tells the AI it's stuck blade-to-blade
           if (onTarget > 0.05) this.damage(target, part, onTarget, onTarget * bondShare, armed, w.armorPierce ?? 0);
+          // v0.1.27: the blow carries through a weapon into the block holding it
+          if (armed) {
+            const mount = this.mountOf(target, part);
+            if (mount) this.damage(target, mount, raw * MOUNT_SHOCK, raw * MOUNT_SHOCK * TOOL_BOND_SHARE);
+          }
           // the toothpick frays: a blocked grind wears the attacker's own tool
           if (onTool > 0.05 && tool.active) this.damage(attacker, tool, onTool, 0, true);
         }
@@ -1433,6 +1462,19 @@ export class Match {
     }
     return hit;
   }
+  /** v0.1.27: the block a weapon is bolted to: the one behind it if there is one, else any touching block. */
+  mountOf(rover: Rover, tool: Live) {
+    const c = tool.cell;
+    let best: Live | undefined;
+    for (const p of rover.active) {
+      if (p === tool || p.wheelBody || isTool(p.cell.id)) continue;
+      const dx = p.cell.x - c.x, dy = p.cell.y - c.y, dz = p.cell.z - c.z;
+      if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) !== 1) continue;
+      if (dx === -1) return p;
+      best ??= p;
+    }
+    return best;
+  }
   toolContacts(tool: Live, target: Rover) {
     const hits = new Map<Live, number>();
     for (const mine of [tool.collider, ...(tool.pieces ?? [])]) {
@@ -1508,7 +1550,8 @@ export class Match {
     this.beams.length = 0; // weapons: beams are redrawn every step
     // ── weapons: fair turn order — the two machines take turns striking first each step, so when
     // both weapons would land the final blow on the same step, neither side always wins the tie ──
-    if (this.turn++ & 1) {
+    // (v0.1.27: a coin flip, not every-other-step: a drill hits every 12 steps, so the same side always got the first blow)
+    if (luck() < 0.5) {
       this.strike(this.enemy, this.player, dt);
       this.strike(this.player, this.enemy, dt);
     } else {
@@ -1551,7 +1594,7 @@ export class Match {
           d.shrink -= dt;
           const t = 1 - Math.max(0, d.shrink) / BREAK_TIME,
             k = t < 0.2 ? 1 + t * 0.6 : 1.12 * (1 - (t - 0.2) / 0.8);
-          d.mesh.scale.setScalar((d.scale || 1) * Math.max(0.001, k));
+          if (d.scale) d.mesh.scale.copy(d.scale).multiplyScalar(Math.max(0.001, k));
         }
       }
     }
@@ -1568,6 +1611,8 @@ export class Match {
    *     (A machine built with no weapon doesn't trigger this by itself; it can still win on HP.)
    *  3. Time up → more whole-machine HP % wins (within 0.1% = draw).
    */
+  /** v0.1.27: how long both machines have been out of energy. */
+  private flatTime = 0;
   decide() {
     if (this.result) return;
     const p = this.player,
@@ -1599,6 +1644,14 @@ export class Match {
         this.result = "DEFEAT";
         this.reason = this.weapons(p) > 0 ? "Your battery was knocked out" : "Your machine has no weapons left";
       }
+      return;
+    }
+    // v0.1.27: nobody can move or swing any more → decide it now instead of waiting out the clock
+    const flat = (r: Rover) => r.energy <= 0 && !r.active.some((x) => BY_ID[x.cell.id].selfPowered);
+    this.flatTime = flat(p) && flat(e) ? this.flatTime + STEP : 0;
+    if (this.flatTime > FLAT_SECONDS) {
+      this.result = resultFor(p.core.hp, e.core.hp, p.remaining, e.remaining);
+      this.reason = "Both batteries flat · more HP left wins";
       return;
     }
     if (this.time <= 0) {

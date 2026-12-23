@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { type Cell, CELL, cellScale } from './catalog';
 import { createPart, lookKey, rotQuat, cellSeat } from './parts';
+import { addPegs, fitMachine } from './snug';
 import { tickPartAnimations } from './partkit'; // ── parts ──
 import { type Match } from './simulation';
 import { isCockpit } from './catalog';
@@ -246,11 +247,13 @@ export class View {
     for (const g of this.mergedGeos) g.dispose();
     this.mergedGeos = [];
     const parts = new T.Group();
-    for (const c of cells) {
-      const p = createPart(c.id);
-      p.position.set(c.x * CELL, c.y * CELL, c.z * CELL);
+    const fits = fitMachine(cells); // v0.1.27: small parts sit snug against their neighbour
+    for (const [i, c] of cells.entries()) {
+      const p = createPart(c.id), o = fits[i].offset;
+      p.position.set((c.x + o[0]) * CELL, (c.y + o[1]) * CELL, (c.z + o[2]) * CELL);
       p.scale.multiplyScalar(cellScale(c)); // v0.1.22 fix: multiply — the model already carries the grid scale
       p.quaternion.copy(rotQuat(c)); // v0.1.24: Rotate tool
+      addPegs(p, fits[i]);
       parts.add(p);
     }
     // The display machine never moves, so its ~7 meshes per part are merged into ONE mesh per material

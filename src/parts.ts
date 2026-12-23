@@ -20,7 +20,7 @@
  * so the look, the physics and the damage all come from one place.
  */
 import * as T from 'three';
-import {BY_ID,CELL,ramPicks,cellRot,cellScale,type Cell,type CockpitId,type PartId} from './catalog';
+import {BY_ID,CELL,partSize,ramPicks,cellRot,cellScale,type Cell,type CockpitId,type PartId} from './catalog';
 // ── parts: household models, shared model toolkit (merging, animations) ──
 import {HOUSEHOLD_BUILD,HOUSEHOLD_WHEELS} from './household';
 import {partTemplate,clearPartKit,spinner,ledMat} from './partkit';
@@ -424,7 +424,7 @@ export const lookOf=(id:PartId,level?:number)=>id==='ram'?ramPicks(level??partLe
 export const lookKey=(id:PartId,level?:number)=>id==='ram'?`ram:${lookOf(id,level)}`:id;
 /** Build a part's 3D model. `level` changes the look of parts that grow with upgrades (the ram). */
 export function createPart(id:PartId,level?:number):T.Group{
- return partTemplate(lookKey(id,level),()=>{buildPicks=lookOf(id,level)||5;const g=new T.Group();g.name=id;BUILD[id](g,BY_ID[id].color);g.scale.setScalar(CELL);return g});
+ return partTemplate(lookKey(id,level),()=>{buildPicks=lookOf(id,level)||5;const g=new T.Group();g.name=id;BUILD[id](g,BY_ID[id].color);g.scale.set(...partSize(id)).multiplyScalar(CELL);return g}); // v0.1.27: + the object's real size
 }
 export function clearPartCaches(){clearPartKit();boxGeo.dispose();torusGeo.dispose();hexGeo.dispose();cylGeo.dispose();coneGeo.dispose();for(const x of mats.values())x.dispose();mats.clear()}
 // ── end parts ──
