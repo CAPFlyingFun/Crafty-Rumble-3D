@@ -92,7 +92,7 @@ export function setHillsEnabled(on: boolean) {
 /** Smooth 0 → 1 → 0 bump of half-width w centred at c (cos² shape, flat ends: no kinks). */
 const bump = (a: number, c: number, w: number) =>
   Math.abs(a - c) < w ? Math.cos(((a - c) / w) * (Math.PI / 2)) ** 2 : 0;
-/** Ground rising toward the end crates: 0 at |x| = from, `height` at the wall. */
+/** Ground rising toward the ends: 0 at |x| = from, `height` at the wall. */
 const rise = (a: number, from: number, height: number) => {
   const t = Math.max(0, Math.min(1, (a - from) / (ARENA_HALF - from)));
   return height * t * t;
@@ -119,7 +119,7 @@ export const HILL_MAPS: { name: string; shape: (a: number) => number }[] = [
   },
   {
     // a raised flat-topped mound (a "mesa") in the middle with long ramps up from both pads,
-    // and deep valleys behind each pad before the ground climbs to the crates
+    // and deep valleys behind each pad before the ground climbs to the ends
     name: "Mole Mound",
     shape: (a) =>
       a < 3.4 ? 0.32 * (a < 1.0 ? 1 : bump(a, 1.0, 2.4)) : a < 6.2 ? 0 : -0.24 * bump(a, 8.6, 2.4) + rise(a, 8.6, 0.45),
@@ -158,15 +158,13 @@ export class HillsTerrain extends Terrain {
   /** Which handmade map this match uses (index into HILL_MAPS). */
   map: number;
   constructor(world: R.World, map = Math.floor(Math.random() * HILL_MAPS.length)) {
-    super(world, true); // walls + crates + clods from Terrain, but NO flat floor
+    super(world, true); // walls + bulldozers + clods from Terrain, but NO flat floor
     this.map = map;
     for (let i = 0; i < NCOLS; i++) {
       const x = this.cx(i);
       this.n[i] = this.start[i] = Math.round((hillShape(x, map) - BOTTOM) / V);
     }
     for (let c = 0; c * CHUNK < NCOLS; c++) this.buildChunk(c);
-    // lift the end crates onto the ground at the walls
-    for (const crate of this.crates) crate.position.y += this.at(crate.position.x);
 
     // ── looks: voxel slices ──
     const env = currentEnvironment();

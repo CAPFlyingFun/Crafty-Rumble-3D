@@ -197,6 +197,13 @@ export const sfx = {
       tone(990, 0.4, 0.18, "square", undefined, now() + 0.1);
     } else tone(520, 0.14, 0.16, "square");
   },
+  /** v0.1.28: the bulldozers start up: two horn blasts over a diesel growl. */
+  bulldozers() {
+    if (!ctx || sfxVol <= 0) return;
+    for (const at of [0, 0.34]) for (const f of [277, 349]) tone(f, 0.24, 0.07, "sawtooth", f * 0.98, now() + at);
+    tone(48, 1.4, 0.3, "sawtooth", 72);
+    noise(1.2, 0.12, "lowpass", 260, 1, 420);
+  },
   boost() {
     if (!ctx) return;
     noise(0.35, 0.12, "bandpass", 400, 1.5, 2400);
@@ -217,6 +224,34 @@ export const sfx = {
     tone(1319, 0.2, 0.1, "square", undefined, now() + 0.07);
   },
 };
+
+// ───────────── v0.1.28: the bulldozers' engine ─────────────
+// One low, lumpy diesel tone that stays running; the game sets how loud it is every frame.
+let engine: { gain: GainNode; osc: OscillatorNode } | null = null;
+/** 0 = silent (not in a fight, paused…), 1 = both blades right next to the machines. */
+export function setEngine(level: number) {
+  if (!ctx || ctx.state !== "running") return;
+  if (!engine) {
+    if (level <= 0) return;
+    const osc = ctx.createOscillator(), chug = ctx.createOscillator(), depth = ctx.createGain(), beat = ctx.createGain(), low = ctx.createBiquadFilter(), gain = ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.value = 46;
+    chug.type = "square"; // the cylinders firing
+    chug.frequency.value = 11;
+    depth.gain.value = 0.35;
+    beat.gain.value = 0.65;
+    low.type = "lowpass";
+    low.frequency.value = 210;
+    gain.gain.value = 0;
+    chug.connect(depth).connect(beat.gain);
+    osc.connect(low).connect(beat).connect(gain).connect(sfxBus);
+    osc.start();
+    chug.start();
+    engine = { gain, osc };
+  }
+  engine.gain.gain.setTargetAtTime(Math.max(0, Math.min(1, level)) * 0.26, ctx.currentTime, 0.15);
+  engine.osc.frequency.setTargetAtTime(42 + level * 16, ctx.currentTime, 0.2);
+}
 
 // ───────────── music: a little procedural toy-box loop ─────────────
 // 4 chords (C – G – Am – F), 2 bars each at 104 BPM. Bass on the beat, plucked chord notes on the

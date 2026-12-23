@@ -264,6 +264,14 @@ body.dragging-part{cursor:grabbing}
  100%{opacity:0;transform:translate(-50%,-190%) scale(1)}}
 
 /* finish moment banner (v0.1.7) */
+/* v0.1.28: road-works sign when the bulldozers start rolling */
+.dozer-sign{position:absolute;left:50%;top:27%;transform:translate(-50%,-50%);z-index:3;pointer-events:none;text-align:center;padding:16px 22px 14px;border-radius:14px;color:#1d1a12;
+ background:repeating-linear-gradient(-45deg,#22211f 0 12px,#f6b81f 12px 24px) top/100% 9px no-repeat,repeating-linear-gradient(-45deg,#22211f 0 12px,#f6b81f 12px 24px) bottom/100% 9px no-repeat,#ffc83a;
+ box-shadow:0 5px 0 #8a5c00,0 10px 24px rgba(0,0,0,.35);overflow:hidden;animation:dozerSign 3.2s ease both}
+.dozer-sign b{display:block;font:900 22px/1.1 'Exo 2',Nunito,system-ui,sans-serif;letter-spacing:.6px;white-space:nowrap}
+.dozer-sign small{display:block;font-size:13px;font-weight:800}
+@keyframes dozerSign{0%{opacity:0;transform:translate(-50%,-90%)}9%,82%{opacity:1;transform:translate(-50%,-50%)}100%{opacity:0;transform:translate(-50%,-70%)}}
+@media (prefers-reduced-motion:reduce){.dozer-sign{animation:dozerSignFade 3.2s linear both}@keyframes dozerSignFade{0%,100%{opacity:0}10%,85%{opacity:1}}}
 .ko-banner{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);z-index:3;pointer-events:none;text-align:center;
  animation:koIn .35s cubic-bezier(.2,1.6,.4,1) both}
 .ko-banner b{display:block;font-size:64px;line-height:1;color:#ffd23f;text-shadow:0 5px 0 #7a3d00,0 0 14px rgba(0,0,0,.55);letter-spacing:2px}

@@ -2,8 +2,9 @@
  * The battle ground (v0.1.11, env agent): a FLAT arena dressed as the edge of a backyard lawn.
  *
  * Physics (UNCHANGED since v0.1.7 — all approved battle tuning depends on it):
- *           one big flat box collider whose top is exactly y = 0, plus two invisible walls
- *           at the ends (x = ±ARENA_HALF) so machines can't drive off the edge.
+ *           one big flat box collider whose top is exactly y = 0, plus a wall at each end
+ *           (x = ±ARENA_HALF) so machines can't drive off the edge. Since v0.1.28 those walls are
+ *           the blades of two BULLDOZERS that slowly drive in and shrink the arena (closeIn).
  *
  * Looks (new in v0.1.11):
  *   • TOP: three strips across the 4-unit-deep ground —
@@ -19,6 +20,7 @@
  */
 import * as R from "@dimforge/rapier3d-compat";
 import * as T from "three";
+import { Bulldozer } from "./environment/bulldozer";
 import { currentEnvironment } from "./environment/defs";
 import { bladeGeometry } from "./environment/plants";
 import { dirtSideTexture, dirtTopTexture, lawnTexture, rng } from "./environment/textures";
@@ -26,8 +28,20 @@ import { DENSITY, onQuality, swayMaterial } from "./environment/wind";
 export const COL = 0.48, // width of one dirt column (scuffs are this wide)
   HALF = 24, // the ground (and its look) runs from x = -HALF to x = +HALF, well past the end walls
   WIDTH = Math.ceil((HALF * 2) / COL);
-/** Machines are kept between -ARENA_HALF and +ARENA_HALF by the end walls. */
+/** Where the end walls (the bulldozers' blades) stand when a fight starts: x = ±ARENA_HALF. */
 export const ARENA_HALF = 13.7;
+/** v0.1.28: the bulldozers start rolling this many seconds into a fight… */
+export const CLOSE_START = 12;
+/** …at this speed (units/s: about half a wood block every second)… */
+export const CLOSE_SPEED = 0.26;
+/** …and never get closer to the middle than this. */
+export const CLOSE_MIN = 2.2;
+/** They stop pushing when the machines have only this much spare room between the blades. */
+export const CLOSE_ROOM = 0.3;
+/** …but a machine that tipped over gets this much space to its blade, so it can come back down on its wheels. */
+const TIPPED_ROOM = 3;
+/** Half the thickness of the wall's collision box (thick, so nothing can be squeezed through it). */
+const WALL_THICK = 0.9;
 /** How deep a dirt scuff can get (visual only). */
 const MAX_SCUFF = 0.12;
 /** The worn dirt track the machines drive on runs from z = -TRACK to z = +TRACK. */
@@ -62,8 +76,19 @@ export class Terrain {
   dirtHits = 0;
   /** v0.1.26 ant farm: z of the front soil face (where the ant colony's tunnels are drawn). */
   soilFaceZ = 2;
-  /** The end-barrier crate groups (the hills arena lifts them onto its ground). */
-  crates: T.Group[] = [];
+  // ── v0.1.28: the bulldozers at both ends ──
+  /** Distance from the middle to each blade: ARENA_HALF at the start, smaller as they close in. */
+  half = ARENA_HALF;
+  /** True once they have started moving in (the game shows a warning). */
+  closing = false;
+  /** How fast they are driving right now, and how far they have come. */
+  dozeSpeed = 0;
+  driven = 0;
+  dozers: Bulldozer[] = [];
+  private walls: R.RigidBody[] = [];
+  private wallColliders: R.Collider[] = [];
+  private dozeClock = 0;
+  private spill = 0;
   /** The dirt track's top + groove walls (rebuilt only when a scuff changes it). */
   protected track: T.Mesh | null = null;
   /** True when the track needs rebuilding. */
@@ -80,7 +105,7 @@ export class Terrain {
     customFloor = false,
   ) {
     const env = currentEnvironment();
-    // ── physics: one flat floor + two end walls (all fixed, they never move) ──
+    // ── physics: one flat floor (fixed) + two end walls (the bulldozers, which move in: see closeIn) ──
     // The floor box is 3 units thick and its top face sits at y = 0. It goes from z = -2 to z = +2.
     if (!customFloor)
       this.bodies.push(
@@ -88,15 +113,24 @@ export class Terrain {
           R.ColliderDesc.cuboid(HALF + 2, 1.5, 2.0).setTranslation(0, -1.5, 0).setFriction(1.0),
         ),
       );
-    // Walls: tall thin boxes just outside ±ARENA_HALF.
-    for (const side of [-1, 1])
-      this.bodies.push(
-        world.createCollider(
-          R.ColliderDesc.cuboid(0.3, 4, 2.0)
-            .setTranslation(side * (ARENA_HALF + 0.3), 4, 0)
-            .setFriction(0.3),
-        ),
+    // Walls: the flat front of each bulldozer's blade (v0.1.28), taller than any machine can fly. They are
+    // "kinematic" bodies: nothing can push them, but they push everything (see closeIn).
+    for (const side of [-1, 1]) {
+      const body = world.createRigidBody(
+        R.RigidBodyDesc.kinematicPositionBased().setTranslation(side * (ARENA_HALF + WALL_THICK), 2.5, 0),
       );
+      const wall = world.createCollider(
+        // slippery polished steel: a machine backing into the blade must not be able to climb it with its wheels
+        R.ColliderDesc.cuboid(WALL_THICK, 5.5, 2.0).setFriction(0).setFrictionCombineRule(R.CoefficientCombineRule.Min),
+        body,
+      );
+      this.walls.push(body);
+      this.wallColliders.push(wall);
+      this.bodies.push(wall);
+      const dozer = new Bulldozer(side);
+      this.dozers.push(dozer);
+      this.group.add(dozer.group);
+    }
 
     // ── dirt clods (shared by both arenas) ──
     this.clods = new T.InstancedMesh(
@@ -108,7 +142,6 @@ export class Terrain {
     this.clods.frustumCulled = false;
     this.group.add(this.clods);
 
-    this.buildCrates();
     if (customFloor) return;
 
     // ── looks: the flat backyard strip ──
@@ -187,41 +220,34 @@ export class Terrain {
     this.rebuildTrack();
   }
 
-  /** End barriers: stacked wooden crates just OUTSIDE ±ARENA_HALF (their inner face is the wall). */
-  protected buildCrates(baseY = 0) {
-    const wood = new T.MeshStandardMaterial({ color: 0xa8743f, roughness: 0.85 }),
-      slat = new T.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
-    const crate = (w: number, h: number, d: number) => {
-      const g = new T.Group(),
-        box = new T.Mesh(new T.BoxGeometry(w, h, d), wood);
-      box.castShadow = box.receiveShadow = true;
-      g.add(box);
-      // dark frame slats on the front face and edges, like a real crate
-      for (const y of [-h / 2 + 0.06, h / 2 - 0.06]) {
-        const s = new T.Mesh(new T.BoxGeometry(w + 0.02, 0.1, d + 0.02), slat);
-        s.position.y = y;
-        g.add(s);
-      }
-      for (const x of [-w / 2 + 0.06, w / 2 - 0.06]) {
-        const s = new T.Mesh(new T.BoxGeometry(0.1, h, d + 0.02), slat);
-        s.position.x = x;
-        g.add(s);
-      }
-      const brace = new T.Mesh(new T.BoxGeometry(Math.hypot(w, h) - 0.2, 0.09, 0.02), slat);
-      brace.rotation.z = Math.atan2(h, w);
-      brace.position.z = d / 2 + 0.01;
-      g.add(brace);
-      return g;
-    };
-    for (const side of [-1, 1]) {
-      const low = crate(1.3, 1.15, 1.7);
-      low.position.set(side * (ARENA_HALF + 0.65), baseY + 0.575, 0);
-      const top = crate(0.95, 0.85, 1.3);
-      top.position.set(side * (ARENA_HALF + 0.85), baseY + 1.15 + 0.425, -0.1);
-      top.rotation.y = side * 0.12;
-      this.group.add(low, top);
-      this.crates.push(low, top);
-    }
+  /**
+   * v0.1.28: close the arena in. Called by the Match before every physics step.
+   * @param elapsed   seconds into the fight
+   * @param occupied  how much of the arena's length the two machines take up right now
+   * The bulldozers wait for CLOSE_START seconds, then crawl toward each other, pushing whatever they touch.
+   * They hold while there is no spare room left, so they squeeze the machines together but never crush them.
+   * @param tipped  distance from the middle to a machine that is on its nose, tail or roof (−1 = none).
+   *                They wait for it, and back off if a blade is close enough to hold it up.
+   */
+  closeIn(elapsed: number, dt: number, occupied: number, tipped = -1) {
+    this.closing = elapsed >= CLOSE_START;
+    const room = this.half * 2 - occupied,
+      go = !this.closing
+        ? 0
+        : tipped >= 0
+          ? this.half - tipped < TIPPED_ROOM && this.half < ARENA_HALF ? -2.4 : 0
+          : this.half > CLOSE_MIN && room > CLOSE_ROOM ? 1 : 0;
+    // eases in and out: a heavy machine doesn't jump to speed
+    this.dozeSpeed += (go * CLOSE_SPEED - this.dozeSpeed) * Math.min(1, dt * 3);
+    if (Math.abs(this.dozeSpeed) < 0.002) return;
+    const step = Math.min(this.dozeSpeed * dt, this.half - CLOSE_MIN);
+    this.half -= step;
+    this.driven += step;
+    this.walls.forEach((w, k) => w.setNextKinematicTranslation({ x: (k ? 1 : -1) * (this.half + WALL_THICK), y: 2.5, z: 0 }));
+  }
+  /** Is this collider one of the bulldozers? (Tools can't dig dirt out of steel.) */
+  isWall(c: R.Collider) {
+    return this.wallColliders.includes(c);
   }
 
   /** Centre x of dirt column number i. */
@@ -280,6 +306,17 @@ export class Terrain {
   afterStep(_a: DiggingMachine, _b: DiggingMachine, _dt: number) {}
   /** Called every frame by the view: moves the flying dirt clods. */
   tick(dt: number) {
+    // v0.1.28: the bulldozers: tracks, tilt, smoke, and dirt spilling off the blades while they drive
+    this.dozeClock += dt;
+    const work = Math.min(1, Math.abs(this.dozeSpeed) / CLOSE_SPEED);
+    for (const d of this.dozers) d.update(this.dozeClock, this.half, this.driven, (x) => this.surfaceHeight(x), work);
+    if (this.dozeSpeed > 0.08 && (this.spill -= dt) <= 0) {
+      this.spill = 0.16;
+      for (const d of this.dozers) {
+        const x = d.side * (this.half - 0.12);
+        this.kick(x, this.at(x), (Math.random() - 0.5) * 2.4, 1, 0.9);
+      }
+    }
     const o = new T.Object3D();
     let n = 0;
     for (const s of this.clodState) {

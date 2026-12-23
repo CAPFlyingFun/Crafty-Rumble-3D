@@ -13,10 +13,10 @@ await R.init();
 
 // 1. The FLAT arena's physics is exactly what the approved battle tuning was made on.
 {const w=new R.World({x:0,y:-9.81,z:0}),t=new Terrain(w);
- assert.equal(t.bodies.length,3,'floor + two end walls');
+ assert.equal(t.bodies.length,3,'floor + two end walls (bulldozer blades)');
  const floor=t.bodies[0],he=floor.halfExtents();
  assert.deepEqual([he.x,he.y,he.z],[HALF+2,1.5,2],'same floor box');assert.equal(floor.translation().y,-1.5,'floor top at y = 0');assert.equal(floor.friction(),1);
- for(const [i,side] of [[1,-1],[2,1]]){const wall=t.bodies[i];assert(Math.abs(wall.translation().x-side*(ARENA_HALF+.3))<1e-5);assert(Math.abs(wall.friction()-.3)<1e-6)}
+ for(const [i,side] of [[1,-1],[2,1]]){const wall=t.bodies[i];/* v0.1.28: the walls are the bulldozers' blades: face at the arena's edge, too slippery to climb */const face=wall.translation().x-side*wall.halfExtents().x;assert(Math.abs(face-side*ARENA_HALF)<1e-4);assert(wall.friction()<1e-6)}
  // scuffs are visual only and capped
  assert.equal(t.at(0),0);assert(t.carve(0));assert(t.at(0)<0);for(let i=0;i<10;i++)t.carve(0);assert(t.at(0)>=-.12-1e-9);
  t.tick(1/60);t.updateGeometry(0);t.dispose()}

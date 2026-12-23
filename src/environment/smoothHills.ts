@@ -106,7 +106,7 @@ export class SmoothHillsTerrain extends Terrain {
   map: number;
 
   constructor(world: R.World, map = Math.floor(Math.random() * HILL_MAPS.length)) {
-    super(world, true); // walls + crates + clods from Terrain, but NO flat floor
+    super(world, true); // walls + bulldozers + clods from Terrain, but NO flat floor
     this.map = map;
     // ── the height grid: the map's shape, with the front lip softly rounded ──
     for (let i = 0; i <= NX; i++) {
@@ -118,8 +118,6 @@ export class SmoothHillsTerrain extends Terrain {
       }
     }
     this.writeField(0, NX);
-    // lift the end crates onto the ground at the walls
-    for (const crate of this.crates) crate.position.y += this.at(crate.position.x);
 
     // ── looks: one smooth mesh per chunk ──
     const env = currentEnvironment();

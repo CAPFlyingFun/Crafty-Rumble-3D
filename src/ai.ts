@@ -23,7 +23,6 @@
  */
 import { CELL } from "./catalog";
 import { TOOLS } from "./parts";
-import { ARENA_HALF } from "./terrain";
 import type { Input, Rover } from "./simulation";
 // ── weapons: weapon range hints (v0.1.11) ──
 import { maxReach, preferredRange } from "./weapons/defs";
@@ -295,7 +294,8 @@ export function think(
   // lead (v0.1.11): also whenever the machines touch — wheels can meet before short weapons (stapler) are in reach
   const toolOn = tool && (gap < reachGap || inContact);
   // Room (m) between our back and our own wall (the wall behind us, away from the enemy).
-  const wallRoom = ARENA_HALF - reach(rover, -dir);
+  // v0.1.28: that wall is a bulldozer, and it is coming closer
+  const wallRoom = rover.wallHalf - reach(rover, -dir);
 
   // ── Tipped over: the machine is self-righting. Sit still and wait. ──
   if (rover.righting) {
@@ -303,6 +303,9 @@ export function think(
     return { drive: 0, tool: false, boost: false };
   }
   if (b.state === "RIGHTING") go(b, "CHARGE");
+  // v0.1.28: the rival has been stuck on end for a while, often because it's leaning on US. Roll back a little
+  // so it can drop onto its wheels and the fight goes on.
+  if (other.tipped > 2.5 && gap < 0.9 && wallRoom > 0.1) return { drive: -dir, tool: false, boost: false };
 
   // ── Almost out of energy: "save energy" mode. No more back-off/charge runs (they cost a lot). ──
   // Energy does not refill during a match, and with 0 energy the machine can't move at all.
