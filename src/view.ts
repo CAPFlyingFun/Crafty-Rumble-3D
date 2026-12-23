@@ -205,7 +205,14 @@ export class View {
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = -0.525;
     this.stand.add(ring);
+    ring.userData.flat = true; // (a torus lies in its own x/y plane)
+    this.plateParts = [plate, ring];
   }
+  private plateParts: T.Object3D[] = [];
+  /** v0.1.31 battle framing: how much width and half-height this pair of machines needs (refreshed 4× a second). */
+  private fitMatch: Match | null = null;
+  private fitLen = 5.2;
+  private fitTall = 2;
   buildEnv() {
     // ── sky: the flat painted backdrop plane was removed; src/atmosphere draws the sky now ──
     // ── env: the backyard behind the arena (lawn, giant props, fence, creatures) — src/environment/ ──
@@ -267,6 +274,9 @@ export class View {
       const size = box.getSize(new T.Vector3());
       this.workRadius = Math.max(1.35, Math.max(size.x, size.y, size.z) * 0.68 + 0.55);
       this.stand.position.y = Math.min(0, box.min.y + 0.39);
+      // v0.1.31: the round plate grows with the machine, so long and wide builds never hang over its edge
+      const reach = Math.max(...cells.map((c) => Math.hypot(c.x, c.z))) * CELL + 0.4, wide = Math.max(1, reach / 2.06);
+      for (const o of this.plateParts) o.scale.set(wide, o.userData.flat ? wide : 1, o.userData.flat ? 1 : wide);
     }
   }
   // ── ui: static mesh merging for the Workshop / home display machine ──
@@ -478,7 +488,14 @@ export class View {
       // Zoom so both whole machines fit side by side: the gap between their centres, plus ~1.5 units
       // of machine behind each centre, plus a little air on both sides. Never zoom in closer than 2.0
       // (half-height), so the bottom buttons don't cover the machines when they're nose to nose.
-      const size = Math.max(2.0, (Math.abs(p.x - e.x) + 5.2) / (2 * aspect));
+      // v0.1.31: longer machines (Medium) need more room than the usual 5.2 units, and tall ones more height.
+      if (this.frame % 15 === 0 || this.fitMatch !== this.match) {
+        this.fitMatch = this.match;
+        const two = [this.match.player, this.match.enemy];
+        this.fitLen = Math.max(5.2, (two[0].length() + two[1].length()) / 2 + 2.2);
+        this.fitTall = Math.max(2, 1.25 + 0.42 * CELL * Math.max(...two.map((r) => Math.max(...r.active.map((q) => q.cell.y + 1)))));
+      }
+      const size = Math.max(this.fitTall, (Math.abs(p.x - e.x) + this.fitLen) / (2 * aspect));
       this.camSize += (size - this.camSize) * Math.min(1, dt * 2.8);
       // ── v0.1.25: which shot? (the director reads this frame's battle notes BEFORE the effects use them up)
       this.shot = this.pickShot(dt, Math.abs(p.x - e.x));

@@ -365,7 +365,15 @@ export const cellScale = (c: Pick<Cell, 's'>) =>
 /** Weight and HP multipliers for a part resized to s. */
 export const scaleMass = (s: number) => s * s * s,
   scaleHp = (s: number) => s * s;
-export const FIELD = { minX: -4, maxX: 4, minY: -1, maxY: 4, minZ: -1, maxZ: 1 };
+/** Build space in cells (inclusive). */
+export interface BuildSpace { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }
+/** A Small machine's build space (today's game). Bigger classes bring their own (src/sizeclass.ts). */
+export const FIELD: BuildSpace = { minX: -4, maxX: 4, minY: -1, maxY: 4, minZ: -1, maxZ: 1 };
+/**
+ * v0.1.31: the space the Workshop is building in right now. The game sets it when you pick a machine size, so the
+ * editor, the ghost and the "ready to battle" check all agree without passing it around. Default = Small.
+ */
+export const buildSpace: { current: BuildSpace } = { current: FIELD };
 export const CELL = 0.56; // normalized physics units; visual micro-grid nominally 1 cm
 // v0.1.25: the cockpit sits on TOP at the FRONT, like a truck cab, so the first-person view looks out over the
 // ram instead of into the wood block (the battery takes the cockpit's old middle spot, low and central).
@@ -430,13 +438,13 @@ export const TOUCH_RULE = 'Every part must touch another block.';
  * grid, one part per cell, at most one core, and all parts form ONE touching group.
  * A battle still needs exactly one core (validate() / ready() below).
  */
-export function buildCheck(cells: Cell[]): string | null {
+export function buildCheck(cells: Cell[], space: BuildSpace = buildSpace.current): string | null {
   if (!cells.length) return 'Keep at least one block to build on.';
   if (cells.filter((c) => isCockpit(c.id)).length > 1) return 'A machine can only have one cockpit.';
-  return shapeCheck(cells) || (groupFrom(cells, cells[0]).size !== cells.length ? TOUCH_RULE : null);
+  return shapeCheck(cells, space) || (groupFrom(cells, cells[0]).size !== cells.length ? TOUCH_RULE : null);
 }
 /** Grid bounds + one part per cell. */
-function shapeCheck(cells: Cell[]): string | null {
+function shapeCheck(cells: Cell[], space: BuildSpace): string | null {
   if (
     cells.some(
       (c) =>
@@ -444,12 +452,12 @@ function shapeCheck(cells: Cell[]): string | null {
         !Number.isInteger(c.x) ||
         !Number.isInteger(c.y) ||
         !Number.isInteger(c.z) ||
-        c.x < FIELD.minX ||
-        c.x > FIELD.maxX ||
-        c.y < FIELD.minY ||
-        c.y > FIELD.maxY ||
-        c.z < FIELD.minZ ||
-        c.z > FIELD.maxZ,
+        c.x < space.minX ||
+        c.x > space.maxX ||
+        c.y < space.minY ||
+        c.y > space.maxY ||
+        c.z < space.minZ ||
+        c.z > space.maxZ,
     )
   )
     return 'A component is outside the grid.';
@@ -457,13 +465,13 @@ function shapeCheck(cells: Cell[]): string | null {
   return null;
 }
 /** Ready for battle: exactly one core, and every part connected to it. */
-export function validate(cells: Cell[]): string | null {
+export function validate(cells: Cell[], space: BuildSpace = buildSpace.current): string | null {
   if (cells.filter((c) => isCockpit(c.id)).length !== 1) return 'Add the cockpit: every machine needs exactly one.';
-  return shapeCheck(cells) || (connected(cells).size !== cells.length ? 'Every part must connect to the cockpit.' : null);
+  return shapeCheck(cells, space) || (connected(cells).size !== cells.length ? 'Every part must connect to the cockpit.' : null);
 }
-export function ready(cells: Cell[]): string | null {
+export function ready(cells: Cell[], space: BuildSpace = buildSpace.current): string | null {
   return (
-    validate(cells) ||
+    validate(cells, space) ||
     (!cells.some((c) => wheel(c.id))
       ? 'Add a wheel or track.'
       : !cells.some((c) => isMotor(c.id)) // parts: any motor/engine counts

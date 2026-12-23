@@ -118,9 +118,10 @@ assert(WHEELS.button!.radius < WHEELS.cap!.radius, 'button is the smallest wheel
   assert(validateClass(STARTER.map((c) => (c.id === 'battery' ? {...c, id: 'fuel' as const} : c)), 'micro'), 'bulky fuel bottle is banned in Micro');
   assert(!partAllowed('micro', 'lid') && partAllowed('small', 'lid'));
   assert(classPlayable('small', 0) && classPlayable('micro', 0), 'Micro and Small are playable from the start');
-  assert(!classPlayable('medium', 99999) && !classPlayable('monster', 99999), 'Medium+ are coming soon');
+  assert(classPlayable('medium', 1200) && !classPlayable('large', 99999) && !classPlayable('monster', 99999), 'Large and Monster are coming soon');
   assert.equal(smallestClass(STARTER), 'micro');
-  for (let i = 1; i < SIZE_CLASSES.length; i++) assert(SIZE_CLASSES[i].maxBlocks >= SIZE_CLASSES[i - 1].maxBlocks && SIZE_CLASSES[i].cellScale >= SIZE_CLASSES[i - 1].cellScale);
+  const room = (c: (typeof SIZE_CLASSES)[number]) => (c.grid.maxX - c.grid.minX + 1) * (c.grid.maxY - c.grid.minY + 1) * (c.grid.maxZ - c.grid.minZ + 1);
+  for (let i = 1; i < SIZE_CLASSES.length; i++) assert(room(SIZE_CLASSES[i]) > room(SIZE_CLASSES[i - 1]), 'every size has more room than the one before');
 }
 
 // ── battle physics for the new parts ──

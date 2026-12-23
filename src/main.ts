@@ -14,12 +14,12 @@ import {draggingPart} from './snug';
 import { Quaternion, Vector3 } from 'three';
 import { setAISalt, setStyle } from './ai';
 // ── ai: rival roster + progression (src/rivals.ts, src/progression.ts, src/progress-ui.ts) ──
-import {matchRival,practiceRival,setupRival,machinePower,RIVALS,RIVAL_BY_ID,type RivalSetup} from './rivals';
+import {matchRival,practiceRival,setupRival,machinePower,RIVALS,MEDIUM_RIVALS,RIVAL_BY_ID,type RivalSetup} from './rivals';
 import {TROPHY_NEED,migrateProgress,applyMatch,ensureDaily,openChest,PRACTICE_COINS,rerollChest,collectChest,claimMission,claimMissionBonus,dealsFor,buyDeal,dayKey,addMission,commanderLevel,type ProgressFields,type Chest} from './progression';
 import {chestSlots,sheetHTML,resultRows,missionsReady,badge,powerTag,type Sheet} from './progress-ui';
 // ── end ai ──
 import type { HitMark } from './combat';
-import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,buildCheck,ready,copyCells,rank,stats,reward,fresh,partStats,ramPicks,cellScale,scaleMass,scaleHp,SCALE_MIN,SCALE_MAX,SCALE_STEP,cellRot,isCockpit} from './catalog';
+import {PARTS,BY_ID,STARTER,type PartId,type Cell,type Save,validate,buildCheck,ready,copyCells,rank,stats,reward,fresh,partStats,ramPicks,cellScale,scaleMass,scaleHp,SCALE_MIN,SCALE_MAX,SCALE_STEP,cellRot,isCockpit,buildSpace,FIELD} from './catalog';
 import {partLevels,createPart,rotQuat,cellSeat} from './parts';
 import {View} from './view';
 import {nextView,VIEW_LABEL,VIEWS,shakeScale,type CamView} from './cameraRig'; // v0.1.25 battle cameras
@@ -32,7 +32,7 @@ import {FLAT,arenaHint,arenaName,isArenaMode,pickArena} from './arenas';
 // ── lead (v0.1.15): sound & music, and phone preferences (controls / sound) ──
 import {unlock as unlockAudio,setVolumes,setMusic,setEngine,sfx} from './audio/sound';
 import {getPrefs,setPref,applyBodyPrefs,canVibrate,buzz} from './prefs';
-import {SIZE_CLASSES,SIZE_BY_ID,validateClass,classPlayable,DEFAULT_CLASS,type SizeClassId} from './sizeclass';
+import {SIZE_CLASSES,SIZE_BY_ID,validateClass,classPlayable,classSpace,DEFAULT_CLASS,type SizeClassId} from './sizeclass';
 // ── end env ──
 import {initGraphics,getGraphics,setGraphics,onFps,perfFrame,averageFps,type QualitySetting} from './perf';
 import './style.css';
@@ -60,7 +60,9 @@ interface FullSave extends Save,ProgressFields {gems:number;trophies:number;ches
   /** ui v0.1.11: first-time guide — index of the next tip to show; GUIDE_DONE once finished or skipped */
   guide?:number;
   /** lead v0.1.12: the machine's size class (older saves: Small, today's game) */
-  sizeClass?:SizeClassId}
+  sizeClass?:SizeClassId;
+  /** v0.1.31: every size keeps its own machine. Small stays in `blueprints` (where it always was), the others live here. */
+  machines?:Partial<Record<SizeClassId,Cell[]>>}
 const freshSave=():FullSave=>migrateProgress({...fresh(),gems:0,trophies:0,chests:[] as Chest[],commander:'rusty' as CommanderId});
 let save:FullSave=freshSave();
 try{collisionDebug.show=localStorage.getItem('crafty-rumble-debug-colliders')==='on'}catch{}
@@ -69,10 +71,14 @@ partLevels.get=id=>save.levels[id]||1;
 // Checks a stored save and upgrades an older one (also used by "Import save code" in Settings).
 // Returns null when the data isn't a usable save.
 function upgradeSave(s:any):FullSave|null{
- if(!(s?.blueprints&&s.mode&&s.inventory&&s.levels&&Number.isFinite(s.credits)&&!buildCheck(s.blueprints.Fixed)&&!buildCheck(s.blueprints.Free)))return null; // v0.1.23: a machine mid-build (no core yet) is a fine save
+ if(!(s?.blueprints&&s.mode&&s.inventory&&s.levels&&Number.isFinite(s.credits)&&!buildCheck(s.blueprints.Fixed,FIELD)&&!buildCheck(s.blueprints.Free,FIELD)))return null; // v0.1.23: a machine mid-build (no core yet) is a fine save
  // Upgrade an older save: keep everything, add the new currencies.
  // Old saves unlocked parts by XP level, so give matching trophies so nothing gets re-locked.
  const out:FullSave={...s,gems:Number.isFinite(s.gems)?s.gems:0,trophies:Number.isFinite(s.trophies)?s.trophies:Math.max(0,(rank(s.xp)-1)*125),chests:Array.isArray(s.chests)?s.chests:[],commander:COMMANDERS.some(c=>c.id===s.commander)?s.commander:'rusty'};
+ // v0.1.31: a machine per size. Drop any that break the rules; a Micro player from before keeps their machine as the Micro one.
+ out.machines={};for(const c of SIZE_CLASSES){const m=s.machines?.[c.id];if(c.id!=='small'&&Array.isArray(m)&&!buildCheck(m,classSpace(c.id)))out.machines[c.id]=m}
+ if(s.sizeClass==='micro'&&!out.machines.micro)out.machines.micro=copyCells(s.blueprints[s.build==='Fixed'?'Fixed':'Free']);
+ if(!SIZE_BY_ID[s.sizeClass as SizeClassId]||SIZE_BY_ID[s.sizeClass as SizeClassId].comingSoon)out.sizeClass=DEFAULT_CLASS;
  // ui: players who already fought before the guide existed don't need it
  if(!Number.isFinite(out.guide))out.guide=(out.wins||0)+(out.losses||0)>0?GUIDE_DONE:0;
  return out}
@@ -136,8 +142,15 @@ let lastRewards:ReturnType<typeof applyMatch>|null=null;
 let rival:(RivalSetup&{playerPower?:number})|null=null,sheet:Sheet=null,practice=false;
 // ── end ai ──
 let physicsFailed=false; // ui: physics engine failed to start → show a Reload button instead of an endless "Loading…"
-let sandboxCells=copyCells(save.blueprints[save.build]);
-const blueprint=()=>sandbox?sandboxCells:save.blueprints[save.build];
+// ── v0.1.31: which machine is on the bench? Every size has its own; Sandbox works on throw-away copies of all of them. ──
+type Garage={at:SizeClassId;small:Cell[];rest:Partial<Record<SizeClassId,Cell[]>>};
+let sandboxGarage:Garage|null=null;
+const openSandbox=()=>{sandboxGarage={at:save.sizeClass??DEFAULT_CLASS,small:copyCells(save.blueprints[save.build]),rest:Object.fromEntries(Object.entries(save.machines??{}).map(([k,m])=>[k,copyCells(m!)]))}};
+const cls=():SizeClassId=>sandbox&&sandboxGarage?sandboxGarage.at:save.sizeClass??DEFAULT_CLASS;
+function machineOf(id:SizeClassId):Cell[]|undefined{const g=sandbox?sandboxGarage:null;return id==='small'?(g?g.small:save.blueprints[save.build]):(g?g.rest:save.machines)?.[id]}
+function keepMachine(id:SizeClassId,cells:Cell[]){const g=sandbox?sandboxGarage:null;
+ if(id==='small'){if(g)g.small=cells;else save.blueprints[save.build]=cells}else if(g)g.rest[id]=cells;else save.machines={...save.machines,[id]:cells}}
+const blueprint=()=>machineOf(cls())??machineOf('small')!;
 const driving=()=>save.mode.landscape;   // landscape-only game: one driving setting
 
 // ───────────── Small helpers ─────────────
@@ -374,6 +387,7 @@ let sizePicker=false;
 let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.31',['Medium machines! 40 parts, a longer and wider build space with room for the big wheels, and eight new rivals. Unlocks at 1,200 trophies (Sandbox can try it right away)','Every machine size keeps its own machine, so switching never touches the others','Big machines hit harder, so big fights stay as quick as small ones','The battle camera and the Workshop plate make room for bigger builds']],
  ['v0.1.30',['Hills are a normal part of battles: fights rotate between the flat lawn, Muddy Hollow, Mole Mound and Rolling Lawn','Settings → Arena: Mix, Flat lawn or Hills & digging','Stuck on a bump? Your machine now scrapes the dirt away until it breaks free','Machines leaning at a slant get back up instead of freezing','Workshop: the X / Y / Z arrows now point the way the part really moves on your screen, from any angle','Workshop: outlines and ghost parts match the real size, turn and spot of each part','Workshop: a heads-up when a part hangs so low that it drags on the ground; all buttons fit on one row','Fixed: Mini tracked wheels hung in the air, so machines slid on their belly','Fixed: the wind-up key poked into the part above it']],
  ['v0.1.29',['Bulldozer blades bite: get pinned against one and it grinds your machine down, with sparks','A quick bump is still free, so push your rival into the steel and get off it yourself']],
  ['v0.1.28',['Two big toy bulldozers replace the wooden crates at the ends of the arena','After 12 seconds they drive toward each other and push the machines together, so there is nowhere to hide','Rivals know their room is shrinking and push out when a blade is behind them']],
@@ -442,21 +456,26 @@ async function checkUpdate(){
  if(w){await settled(w);const v=await swVersion(w);
   if(v&&v!==VERSION){toast(`Update found (${v})! Reloading…`);setTimeout(()=>location.reload(),1200);return}}
  toast(`You have the latest version (${VERSION})`)}
-const cls=():SizeClassId=>save.sizeClass??DEFAULT_CLASS;
 /** The class's own rule for a layout (Small = today's rules, nothing extra). */
 const classIssue=(cells:Cell[])=>cls()==='small'?null:validateClass(cells,cls());
 function sizeChip(){const c=SIZE_BY_ID[cls()],n=blueprint().length;
- return `<button class="btn dark small size-chip" data-act="sizeClass" aria-label="Machine size class">${c.name}${cls()==='micro'?` · ${n}/${c.maxBlocks}`:''}</button>`}
+ return `<button class="btn dark small size-chip" data-act="sizeClass" aria-label="Machine size class">${c.name}${cls()!=='small'?` · ${n}/${c.maxBlocks}`:''}</button>`}
+/** Can you pick this size? Once you have a machine of that size it stays yours, even after losing trophies. */
+const sizeOpenTo=(id:SizeClassId)=>!SIZE_BY_ID[id].comingSoon&&(sandbox||classPlayable(id,save.trophies)||!!save.machines?.[id]);
 function sizeModal(){return `<div class="modal-bg"><section class="modal card size-modal" role="dialog" aria-label="Machine size"><div class="row-gap spread modal-head"><h2 class="lil">Machine size</h2><button class="icon-btn" data-act="sizeClass" aria-label="Close">✕</button></div>
- <div class="size-list">${SIZE_CLASSES.map(c=>{const on=c.id===cls(),ok=classPlayable(c.id,save.trophies),soon=c.comingSoon;
+ <div class="size-list">${SIZE_CLASSES.map(c=>{const on=c.id===cls(),ok=sizeOpenTo(c.id),soon=c.comingSoon;
   return `<button class="size-row ${on?'on':''} ${ok?'':'locked'}" data-size="${c.id}"><b>${c.name}</b><small>${c.blurb}</small><em>${on?'✓ Selected':soon?'Coming soon':ok?'Pick':`${ICON.trophy}${fmt(c.trophies)}`}</em></button>`}).join('')}</div>
- <p class="small">Battles match you with rivals of the same size.</p></section></div>`}
+ <p class="small">Every size keeps its own machine, and battles match you with rivals of the same size.</p></section></div>`}
 function pickSize(id:SizeClassId){const c=SIZE_BY_ID[id];
  if(c.comingSoon)return toast(`${c.name} machines are coming soon!`);
- if(!classPlayable(id,save.trophies))return toast(`${c.name} unlocks at ${fmt(c.trophies)} trophies`);
- const err=id==='small'?null:validateClass(blueprint(),id);
- if(err)return toast(`Your machine doesn't fit: ${err}`);
- save.sizeClass=id;persist();sizePicker=false;editor?.reset();render();toast(`${c.name} machine selected`)}
+ if(!sizeOpenTo(id))return toast(`${c.name} unlocks at ${fmt(c.trophies)} trophies`);
+ sizePicker=false;if(id===cls())return render();
+ // the first time, a size starts from your Small machine (or the starter, if that is too big for a Micro)
+ const small=machineOf('small')!,first=!machineOf(id);
+ if(first)keepMachine(id,copyCells(validateClass(small,id)?STARTER:small));
+ sizeFinish(true);sizeAt=null;if(sandbox&&sandboxGarage)sandboxGarage.at=id;else{save.sizeClass=id;persist()}
+ undoStack=[];redoStack=[];editor?.reset();render(); // another machine: a fresh undo history
+ toast(first?`${c.name}: starts as a copy, so build away!`:`${c.name} machine selected`)}
 function garage(){const s=buildTotals(blueprint()),c=commander();return `<div class="screen garage">
  <div class="topbar">
   <div class="row-gap"><button class="icon-btn" data-page="home" aria-label="Back to home">${ICON.back}</button><h1 class="lil">Workshop</h1>${sandbox?'<span class="tag">Sandbox</span>':''}</div>
@@ -617,6 +636,7 @@ let lastHP=-1,lastParts=-1;
 function buzzOnHit(){if(!match)return;const p=match.player,hp=p.parts.reduce((a,x)=>a+(x.active?x.hp:0),0),n=p.active.length;
  if(lastHP>=0&&!match.result){if(n<lastParts)buzz(70);else if(lastHP-hp>=8)buzz(25)}lastHP=hp;lastParts=n}
 function render(){
+ buildSpace.current=classSpace(cls()); // v0.1.31: the rules follow the machine size on the bench
  setMusic(true,page==='arena'&&!!match&&!match.result); // lead v0.1.15: drums in battle, calm on menus and results
  if(page!=='garage')editor?.reset();
  const trayScroll=document.querySelector('.partgrid')?.scrollTop||0;   // keep the parts list where you scrolled it
@@ -635,7 +655,7 @@ function render(){
 }
 // ── v0.1.23 Undo / Redo: every Workshop change (place, move, remove, replace, size, reset, core only) is one step ──
 function setCells(cells:Cell[],record=true){if(record){undoStack.push(copyCells(blueprint()));if(undoStack.length>UNDO_MAX)undoStack.shift();redoStack=[]}
- if(sandbox)sandboxCells=cells;else{save.blueprints[save.build]=cells;persist()}view?.setBlueprint(cells);editor?.reset()}
+ keepMachine(cls(),cells);if(!sandbox)persist();view?.setBlueprint(cells);editor?.reset()}
 function undo(){sizeFinish(true);const prev=undoStack.pop();if(!prev)return toast('Nothing to undo');redoStack.push(copyCells(blueprint()));sizeAt=null;setCells(prev,false);render();toast('Undo')}
 function redo(){sizeFinish(true);const next=redoStack.pop();if(!next)return toast('Nothing to redo');undoStack.push(copyCells(blueprint()));sizeAt=null;setCells(next,false);render();toast('Redo')}
 // ── v0.1.25 cameras: phone prefs → the view; Workshop "Sit in cockpit" preview ──
@@ -658,7 +678,9 @@ function start(test=false,practiceRun=false){editor?.reset();if(!readyPhysics||!
  if(test)match=new Match(blueprint(),save.levels,1,undefined,undefined,battleGround);
  else{const seed=save.battles+Date.now()%997,me={cells:blueprint(),levels:save.levels};
   // real battles: matchmaking by POWER (±15%) inside your trophy band; sandbox: any rival; practice: an easy one
-  rival=sandbox?setupRival(RIVALS[Math.floor(Math.random()*RIVALS.length)],save.trophies,me):practice?setupRival(practiceRival(save.trophies,seed),save.trophies,me,true):matchRival(save.trophies,seed,save.recentRivals,save.lossStreak,me);
+  // v0.1.31: Medium machines have their own rivals
+  const roster=cls()==='medium'?MEDIUM_RIVALS:RIVALS;
+  rival=sandbox?setupRival(roster[Math.floor(Math.random()*roster.length)],save.trophies,me):practice?setupRival(practiceRival(save.trophies,seed,roster),save.trophies,me,true):matchRival(save.trophies,seed,save.recentRivals,save.lossStreak,me,roster);
   // lead (v0.1.12): Micro machines only meet rivals that are Micro too (try other draws, then the starter-sized Sugar Rush)
   if(cls()==='micro'&&validateClass(rival.cells,'micro')){
    for(let k=1;k<=12&&validateClass(rival.cells,'micro');k++)rival=matchRival(save.trophies,seed+k*31,save.recentRivals,save.lossStreak,me);
@@ -688,7 +710,9 @@ function progAction(act:string,arg=''){const i=Number(arg);
 /** Measure the battle and hand out its rewards once (not in Sandbox or Test drive). */
 function payout(){if(!match?.result||rewarded)return;rewarded=true;if(sandbox||testDrive)return;
  const e=match.enemy,damage=e.parts.reduce((a,p)=>a+Math.max(0,p.max-p.hp),0),partsBroken=e.parts.filter(p=>!p.active).length;
- lastRewards=applyMatch(save,{result:match.result,damage,partsBroken,ko:e.core.hp<=0,rivalId:rival?.rival.id,practice},new Date());persist()}
+ const had=save.trophies;lastRewards=applyMatch(save,{result:match.result,damage,partsBroken,ko:e.core.hp<=0,rivalId:rival?.rival.id,practice},new Date());persist();
+ // v0.1.31: crossed the line for a new machine size?
+ for(const c of SIZE_CLASSES)if(!c.comingSoon&&c.trophies>had&&c.trophies<=save.trophies)toast(`${c.name} machines unlocked! Pick the size in the Workshop.`)}
 // ── end ai ──
 function pct(el:string,val:number){const node=$(el);if(node)node.style.width=Math.max(0,Math.min(100,val))+'%'}
 function hud(){if(!match)return;const p=match.player,e=match.enemy,t=Math.ceil(match.time),time=$('time');if(!time)return;
@@ -732,7 +756,7 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
  if(d.stab){settingsTab=d.stab as typeof settingsTab;saveMode=null;render();return} // lead v0.1.15
  if(d.pref){const v=d.val!;if(d.pref==='buttons')setPref('buttons',v as 'small'|'medium'|'large');else if(d.pref==='lefty')setPref('lefty',v==='on');else if(d.pref==='vibrate'){setPref('vibrate',v==='on');if(v==='on')buzz(40)}else if(d.pref==='camView')setPref('camView',v as CamView);else if(d.pref==='fpvStable')setPref('fpvStable',v==='on');applyCamPrefs();render();return}
  if(d.edit){setEdit(d.edit as EditorMode);return}
- if(d.build){save.build=d.build as Save['build'];undoStack=[];redoStack=[];if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);editMode=save.build==='Fixed'?'replace':'place';editor?.reset();persist();render();return}
+ if(d.build){save.build=d.build as Save['build'];undoStack=[];redoStack=[];if(sandbox)openSandbox();editMode=save.build==='Fixed'?'replace':'place';editor?.reset();persist();render();return}
  if(d.mode){save.mode.landscape=d.mode as 'auto'|'manual';if(match){match.auto=driving()==='auto';match.input={drive:0,tool:false,boost:false}}held.clear();persist();render();return}
  switch(d.act){
   case'sizeClass':sizePicker=!sizePicker;render();break; // lead v0.1.12
@@ -773,7 +797,7 @@ app.addEventListener('change',e=>{const a=e.target as HTMLSelectElement,k=a.data
  else if(k==='fps')setGraphics({fps:a.value==='on'});
  else if(k==='collision'){collisionDebug.show=a.value==='on';try{localStorage.setItem('crafty-rumble-debug-colliders',a.value)}catch{}}
  else if(k==='arena'){if(isArenaMode(a.value))setPref('arena',a.value)} // v0.1.30: used from the next battle
- else if(k==='sandbox'){sandbox=a.value==='on';if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);undoStack=[];redoStack=[];editor?.reset()} // a different machine: start a fresh undo history
+ else if(k==='sandbox'){sandbox=a.value==='on';if(sandbox)openSandbox();undoStack=[];redoStack=[];editor?.reset()} // a different machine: start a fresh undo history
  persist();render()});
 
 // ───────────── Drag a part from the sidebar into the 3D build area ─────────────

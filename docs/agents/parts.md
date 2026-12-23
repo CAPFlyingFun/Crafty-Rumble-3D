@@ -24,7 +24,7 @@
   8 cells around them in their row empty. Ground clearance = radius − 0.5 cell; big wheels lift the chassis.
   `Rover` spawns the machine higher only when a low/big wheel would otherwise start inside the floor (starter unchanged).
 - **Size classes** (`src/sizeclass.ts`): Micro (10 parts, 5×4×3 grid, bulky parts banned), Small (= today's FIELD,
-  no new limit → every save valid), Medium / Large / Monster defined (budgets, grids, cellScale 1.25/1.6/2.2,
+  no new limit → every save valid), Medium playable since v0.1.31 (same real-size parts, bigger grid); Large / Monster defined (budgets, grids,
   trophies 1200/2500/4500) with `comingSoon: true`. API: `validateClass`, `classPlayable`, `partAllowed`, `smallestClass`.
 
 ## Physics hooks added in `src/simulation.ts` (all in `// ── parts` blocks)

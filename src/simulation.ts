@@ -54,6 +54,7 @@ import {
   JOINT_FLOOR,
   WEAPON_GUARD,
   MOUNT_SHOCK,
+  bigPunch,
   BLADE_DPS,
   BLADE_GRACE,
   BLADE_BITE,
@@ -764,6 +765,8 @@ export class Match {
   beams: Beam[] = [];
   /** Style of the weapon whose hit is being applied right now (so damage() can tag its effect). */
   private fxStyle: WeaponFx | "crash" | undefined;
+  /** v0.1.31: how much harder every blow lands in this match, for both sides (see bigPunch in combat.ts). */
+  punch = 1;
   /** Step counter for the fair strike order (see tick). */
   private turn = 0;
   // ── end weapons ──
@@ -808,6 +811,7 @@ export class Match {
     for (const r of [this.player, this.enemy]) r.form = 1 + (luck() * 2 - 1) * MOTOR_LUCK;
     this.levels.set(this.player, levels);
     this.levels.set(this.enemy, rivalLevels);
+    this.punch = bigPunch(cells, enemy);
     // Crash damage: ask the physics engine to report contacts on every machine part whose force is
     // above the crash threshold (it then skips the gentle ones for us). The colliders themselves are
     // built by Rover; we only switch the reports on here.
@@ -1070,6 +1074,10 @@ export class Match {
     armorPierce = 0,
   ) {
     if (!part.active || !(dmg > 0)) return 0;
+    // v0.1.31: big machines hit harder (both sides alike). Weapons feel less of it, so they don't snap at first touch.
+    const punch = isTool(part.cell.id) ? Math.sqrt(this.punch) : this.punch;
+    dmg *= punch;
+    bondStress *= punch;
     const real = Math.min(part.hp, afterDefense(part.cell.id, dmg, armorPierce));
     part.hp = Math.max(0, part.hp - real);
     this.wornQueue.set(part, rover); // v0.1.24: its hitbox shrinks like its model (rebuilt next tick, never mid-contact)

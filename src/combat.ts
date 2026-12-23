@@ -158,3 +158,18 @@ export function lightBonus(
  * only shaking (crashes, hits, slams) does.
  */
 export const JOINT_FLOOR = 0.35;
+
+/**
+ * v0.1.31 BIG MACHINES HIT HARDER. A Medium machine has two to three times the parts of a Small one but only a weapon
+ * or two more, so fights would drag on to the clock. A heavier machine really does land heavier blows, so when the two
+ * machines together are tougher than a Small fight ever is, every hit, crash and blade bite grows by the same share
+ * FOR BOTH SIDES. It never helps one over the other, and it stays exactly 1 for every normal Small or Micro fight.
+ */
+export const PUNCH_HP = 2200, // the toughest Small rival (level 1): nothing changes up to here
+  PUNCH_EXTRA = 3.8, // … then up to this much on top, for the very biggest
+  PUNCH_RAMP = 500; // how quickly it gets there (HP past PUNCH_HP)
+export function bigPunch(a: { id: PartId; s?: number }[], b: { id: PartId; s?: number }[]) {
+  const tough = (m: { id: PartId; s?: number }[]) => m.reduce((t, c) => t + BY_ID[c.id].hp * (c.s ?? 1) ** 2, 0);
+  const over = (tough(a) + tough(b)) / 2 - PUNCH_HP;
+  return over <= 0 ? 1 : 1 + PUNCH_EXTRA * (1 - Math.exp(-over / PUNCH_RAMP));
+}
