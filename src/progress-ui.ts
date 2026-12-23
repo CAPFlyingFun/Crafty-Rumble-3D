@@ -6,6 +6,7 @@
  * taps. Buttons carry data-prog="<action>" (+ data-arg) and main.ts's progAction() does the work.
  * Styling: the shared Liquid Glass classes (.modal, .card, .btn …) plus a few extras in progress.css.
  */
+import { SIZE_CLASSES } from './sizeclass';
 import { BY_ID, PARTS, type PartId } from './catalog';
 import {
   CHEST_INFO, CHEST_SLOTS, REROLL_GEMS, FIRST_WIN, ALL_MISSIONS_GEMS, TROPHY_NEED, LOSS_HELP, PRACTICE_COINS, DUPLICATE_CAP,
@@ -188,6 +189,8 @@ function roadSheet(x: UICtx) {
   }
   for (const [at, cards] of unlocks) rows.push({ at, html: cards.join('') });
   for (const r of roadSteps(Math.max(1000, t + 300))) rows.push({ at: r.at, html: stepText(r, x) });
+  // v0.1.31: new machine sizes are on the road too
+  for (const c of SIZE_CLASSES) if (c.trophies && !c.comingSoon) rows.push({ at: c.trophies, html: `<span class="new-part" style="--part-color:#f0b429"><i class="swatch"></i><b>New size: ${c.name} machines</b><small>${esc(c.blurb)}</small></span>` });
   rows.sort((a, b) => a.at - b.at);
   const next = rows.findIndex((r) => r.at > t);
   return `${head('Trophy Road')}

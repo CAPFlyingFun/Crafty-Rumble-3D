@@ -6,7 +6,8 @@ import { validateClass, classPlayable } from '../src/sizeclass';
 const cells = copyCells(STARTER);
 assert.equal(validateClass(cells, 'micro'), null, 'the starter fits a Micro machine');
 assert(classPlayable('micro', 0) && classPlayable('small', 0), 'Micro and Small are playable from the start');
-assert(!classPlayable('medium', 99999), 'Medium is still coming soon');
+assert(!classPlayable('medium', 1199) && classPlayable('medium', 1200), 'Medium unlocks at 1,200 trophies');
+assert(!classPlayable('large', 99999), 'Large is still coming soon');
 // fill a Micro machine to its 10-part budget, then the 11th part is refused by the class hook
 const micro = (next: typeof cells) => validateClass(next, 'micro');
 const spot = { x: 0, y: 2, z: 0 }; // on top of the battery

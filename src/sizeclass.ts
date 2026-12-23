@@ -3,20 +3,22 @@
  *
  * Machines come in five classes, from a palm-sized Micro to a garage-filling Monster.
  * A class sets:
- *  - maxBlocks:  how many parts a machine of this class may use (core included),
+ *  - maxBlocks:  how many parts a machine of this class may use (cockpit included),
  *  - grid:       the build space (cells) — the same shape as FIELD in catalog.ts,
- *  - cellScale:  how big one cell is compared to today's cell (1 = today's CELL). Only Micro and
- *                Small are playable now and both use 1, so physics is unchanged. Medium+ list their
- *                intended scale for when the physics is scaled up later.
  *  - trophies:   Trophy Road trophies needed to unlock the class,
  *  - banned:     parts too big for the class (e.g. a Micro can't carry a jar lid or a car engine).
  *
- * SMALL IS TODAY'S GAME: its grid is exactly FIELD and it has no block limit beyond the grid, so
+ * PARTS ARE THE SAME REAL SIZE IN EVERY CLASS (v0.1.31). A sugar cube is a sugar cube: a bigger class gives you
+ * room for more of them, it never blows them up. (The old plan to scale up whole cells is gone.)
+ *
+ * SMALL IS THE CLASSIC GAME: its grid is exactly FIELD and it has no block limit beyond the grid, so
  * every existing save and blueprint stays valid as a Small machine.
  * MICRO is the same physics with a tight 10-block budget and a smaller grid (the starter fits).
- * MEDIUM / LARGE / MONSTER are defined (numbers, parts allowed) but marked `comingSoon`.
+ * MEDIUM (v0.1.31) is two blocks longer and two blocks WIDER, with a 40-part budget and its own rivals
+ * (MEDIUM_RIVALS in rivals.ts). The budget also keeps phones fast: 40 + 40 parts is about the most they draw well.
+ * LARGE / MONSTER are defined but still marked `comingSoon`.
  */
-import {BY_ID, FIELD, type Cell, type PartId, buildCheck} from './catalog';
+import {BY_ID, FIELD, type BuildSpace, type Cell, type PartId, buildCheck} from './catalog';
 
 export type SizeClassId = 'micro' | 'small' | 'medium' | 'large' | 'monster';
 export interface SizeClass {
@@ -27,9 +29,7 @@ export interface SizeClass {
   /** Most parts allowed on one machine (core included). */
   maxBlocks: number;
   /** Build space in cells (inclusive), same shape as FIELD. */
-  grid: {minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number};
-  /** Size of one cell relative to today's CELL (physics + visuals). */
-  cellScale: number;
+  grid: BuildSpace;
   /** Trophies needed to unlock (Trophy Road). */
   trophies: number;
   /** Not playable yet: show it locked with a "coming soon" tag. */
@@ -48,7 +48,6 @@ export const SIZE_CLASSES: SizeClass[] = [
     blurb: 'Palm-sized. 10 parts, quick and nimble.',
     maxBlocks: 10,
     grid: {minX: -2, maxX: 2, minY: -1, maxY: 2, minZ: -1, maxZ: 1},
-    cellScale: 1,
     trophies: 0,
     comingSoon: false,
     banned: BULKY,
@@ -59,7 +58,6 @@ export const SIZE_CLASSES: SizeClass[] = [
     blurb: 'The classic backyard brawler.',
     maxBlocks: (FIELD.maxX - FIELD.minX + 1) * (FIELD.maxY - FIELD.minY + 1) * (FIELD.maxZ - FIELD.minZ + 1),
     grid: {...FIELD},
-    cellScale: 1,
     trophies: 0,
     comingSoon: false,
     banned: [],
@@ -67,12 +65,11 @@ export const SIZE_CLASSES: SizeClass[] = [
   {
     id: 'medium',
     name: 'Medium',
-    blurb: 'Lunchbox-sized machines with room for big wheels.',
-    maxBlocks: 200,
+    blurb: 'Longer and wider: 40 parts and room for big wheels.',
+    maxBlocks: 40,
     grid: {minX: -5, maxX: 5, minY: -1, maxY: 5, minZ: -2, maxZ: 2},
-    cellScale: 1.25,
     trophies: 1200,
-    comingSoon: true,
+    comingSoon: false,
     banned: [],
   },
   {
@@ -81,7 +78,6 @@ export const SIZE_CLASSES: SizeClass[] = [
     blurb: 'Toy-chest titans.',
     maxBlocks: 300,
     grid: {minX: -6, maxX: 6, minY: -1, maxY: 6, minZ: -2, maxZ: 2},
-    cellScale: 1.6,
     trophies: 2500,
     comingSoon: true,
     banned: ['button'],
@@ -92,7 +88,6 @@ export const SIZE_CLASSES: SizeClass[] = [
     blurb: 'Garage-filling monsters. Jar lids for wheels!',
     maxBlocks: 480,
     grid: {minX: -8, maxX: 8, minY: -1, maxY: 7, minZ: -3, maxZ: 3},
-    cellScale: 2.2,
     trophies: 4500,
     comingSoon: true,
     banned: ['button', 'sugar'],
@@ -123,11 +118,11 @@ export function validateClass(cells: Cell[], id: SizeClassId): string | null {
     return `That part is outside the ${c.name} build space.`;
   const bad = cells.find((p) => !partAllowed(id, p.id));
   if (bad) return `${BY_ID[bad.id].name} is too big for a ${c.name} machine.`;
-  // Small (today's grid) uses the normal checks; bigger grids skip the FIELD bounds check in validate().
   // (v0.1.23: the building rule — the core may be moved or missing while you build; a battle still needs it)
-  if (id === 'small' || id === 'micro') return buildCheck(cells);
-  return null;
+  return buildCheck(cells, g);
 }
+/** The build space the Workshop checks against. (Micro uses Small's, so its own friendlier message shows instead.) */
+export const classSpace = (id: SizeClassId): BuildSpace => (id === 'micro' ? FIELD : SIZE_BY_ID[id].grid);
 /** The smallest playable-shape class a machine fits in (for showing a "Micro" / "Small" badge). */
 export function smallestClass(cells: Cell[]): SizeClassId | null {
   for (const c of SIZE_CLASSES) if (!validateClass(cells, c.id)) return c.id;
