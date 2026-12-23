@@ -7,7 +7,7 @@ import { partStats, ramPicks, RAM_PICK_ATK, MAX_PICKS, CLASSIC_STARTER as STARTE
 import { partColliders, partOutline, piecePoints } from '../src/collision';
 import { createPart, PICK_SLOTS } from '../src/parts';
 import { Match, STEP } from '../src/simulation';
-import { setHillsEnabled } from '../src/environment/hills';
+import { HILL_MAPS } from '../src/environment/hills';
 import { setAISalt } from '../src/ai';
 import { setLuckSeed } from '../src/weapons/luck';
 
@@ -30,16 +30,19 @@ for (const lv of [1, 2, 5, 10]) {
   assert(Math.abs(maxX - drawnTip) < 0.02, `outline reaches the drawn tips (${maxX.toFixed(2)} vs ${drawnTip.toFixed(2)})`);
 }
 
-// picks scratch the dirt: in a hills match the ram's small bites happen
-setHillsEnabled(true);
-setAISalt(1); setLuckSeed(1); // same fight every run
+// picks scratch the dirt: drive a 3-pick ram over each hill map with the tool running (v0.1.30: every map, every run;
+// it used to be one fight on a random map). A 3-pick bite is 0.01 + 0.002 × 3; other digging uses other sizes.
 {
-  const m = new Match(copyCells(STARTER), { ram: 3 }, 1, copyCells(STARTER)); m.auto = true;
-  let scratches = 0; const carve = m.terrain.carve.bind(m.terrain);
-  (m.terrain as unknown as { carve: (x: number, a?: number) => boolean }).carve = (x, a = 0.04) => { if (a < 0.04) scratches++; return carve(x, a); };
-  for (let i = 0; i < 60 * 60 && !m.result; i++) m.tick(STEP);
+  let scratches = 0;
+  for (const map of HILL_MAPS.keys()) {
+    setAISalt(1); setLuckSeed(1);
+    const m = new Match(copyCells(STARTER), { ram: 3 }, 1, copyCells(STARTER), {}, map); m.auto = true;
+    m.ai = (r) => ({ drive: r === m.player ? 1 : -1, tool: true, boost: false });
+    const carve = m.terrain.carve.bind(m.terrain);
+    (m.terrain as unknown as { carve: (x: number, a?: number) => boolean }).carve = (x, a = 0.04) => { if (Math.abs(a - 0.016) < 1e-9) scratches++; return carve(x, a); };
+    for (let i = 0; i < 60 * 30 && !m.result; i++) m.tick(STEP);
+    m.dispose();
+  }
   assert(scratches > 0, 'toothpicks chip away at the dirt they touch');
-  m.dispose();
 }
-setHillsEnabled(false);
 console.log('PASS: toothpick ram — 1 pick per level (5 ATK each, max 10), a collider + outline per pick, picks dig');

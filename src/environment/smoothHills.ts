@@ -105,6 +105,7 @@ export class SmoothHillsTerrain extends Terrain {
   private noise = tileNoise(16, 5);
   map: number;
 
+  override readonly diggable = true;
   constructor(world: R.World, map = Math.floor(Math.random() * HILL_MAPS.length)) {
     super(world, true); // walls + bulldozers + clods from Terrain, but NO flat floor
     this.map = map;

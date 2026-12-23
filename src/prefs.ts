@@ -19,14 +19,18 @@ export interface Prefs {
   fpvStable: boolean;
   /** v0.1.25 camera shake 0–100 (60 = the game's normal amount). */
   shake: number;
+  /** v0.1.30 battle ground: mix (rotates), always flat, or always hills. */
+  arena: ArenaMode;
 }
+import type { ArenaMode } from "./arenas";
 import type { CamView } from "./cameraRig";
 // (kept here, not imported from cameraRig: prefs load at startup, before modules that import the catalog)
 const CAM_VIEWS: CamView[] = ["side", "chase", "fpv", "arena", "director"];
 const isView = (v: unknown): v is CamView => typeof v === "string" && (CAM_VIEWS as string[]).includes(v);
 const SHAKE_DEFAULT = 60;
 const KEY = "crafty-rumble-prefs";
-const DEFAULTS: Prefs = { sfx: 80, music: 45, buttons: "medium", lefty: false, vibrate: true, camView: "side", fpvStable: false, shake: SHAKE_DEFAULT };
+const DEFAULTS: Prefs = { sfx: 80, music: 45, buttons: "medium", lefty: false, vibrate: true, camView: "side", fpvStable: false, shake: SHAKE_DEFAULT, arena: "mix" };
+const isArena = (v: unknown): v is ArenaMode => v === "mix" || v === "flat" || v === "hills";
 
 // (v0.1.25 fix: `num` must exist BEFORE load() runs. It used to be declared below, so load() threw and every
 // phone setting — sound, buttons, handedness — quietly came back as the default after a reload.)
@@ -44,6 +48,8 @@ function load(): Prefs {
       camView: isView(o.camView) ? o.camView : DEFAULTS.camView,
       fpvStable: o.fpvStable === true,
       shake: num(o.shake, DEFAULTS.shake),
+      // (someone who had switched the old experimental hills on keeps getting hills until they choose otherwise)
+      arena: isArena(o.arena) ? o.arena : localStorage.getItem("cr-exp-hills") === "1" ? "hills" : DEFAULTS.arena,
     };
   } catch {
     return { ...DEFAULTS };

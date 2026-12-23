@@ -20,7 +20,7 @@ await R.init();
  // scuffs are visual only and capped
  assert.equal(t.at(0),0);assert(t.carve(0));assert(t.at(0)<0);for(let i=0;i<10;i++)t.carve(0);assert(t.at(0)>=-.12-1e-9);
  t.tick(1/60);t.updateGeometry(0);t.dispose()}
-assert.equal(hillsEnabled(),false,'experimental arena is OFF by default');
+assert.equal(hillsEnabled(),false,'without a named arena a match is on flat ground');
 {const m=new Match(STARTER,{});assert(!(m.terrain instanceof HillsTerrain),'default match uses the flat arena');m.dispose()}
 
 // 2. Environments are data; every one is complete.

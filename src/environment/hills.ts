@@ -68,26 +68,13 @@ const RIDGE_H = 0.3,
 /** Physics smoothing: columns averaged either side (see ground()). */
 const SMOOTH = 3;
 
-const STORE_KEY = "cr-exp-hills";
-/** Is the experimental hills arena switched on? (saved on this device, separate from the game save) */
-let memory: boolean | null = null; // (used where there's no localStorage, e.g. the Node tests)
-export function hillsEnabled() {
-  if (memory !== null) return memory;
-  try {
-    return typeof localStorage !== "undefined" && localStorage.getItem(STORE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-export function setHillsEnabled(on: boolean) {
-  memory = on;
-  try {
-    if (on) localStorage.setItem(STORE_KEY, "1");
-    else localStorage.removeItem(STORE_KEY);
-  } catch {
-    /* private mode: ignore */
-  }
-}
+/**
+ * Tests and scripts can switch every new match to a hill map without naming one. (The game itself always says which
+ * arena it wants: see src/arenas.ts. Before v0.1.30 this was the "experimental hills" setting.)
+ */
+let hillsOn = false;
+export const hillsEnabled = () => hillsOn;
+export const setHillsEnabled = (on: boolean) => void (hillsOn = on);
 
 /** Smooth 0 → 1 → 0 bump of half-width w centred at c (cos² shape, flat ends: no kinks). */
 const bump = (a: number, c: number, w: number) =>
@@ -99,17 +86,18 @@ const rise = (a: number, from: number, height: number) => {
 };
 
 /**
- * HANDMADE MAPS (one is picked at random for each experimental match, like Craft Clash's rotating
- * battle maps). Each is a height (units) for a distance a = |x| from the middle, so every map is
+ * HANDMADE MAPS (battles rotate between these and the flat lawn, see src/arenas.ts, like Craft
+ * Clash's rotating battle maps). Each is a height (units) for a distance a = |x| from the middle, so every map is
  * mirror-symmetric and fair. Rules every map keeps:
  *   • the START PADS (3.4 ≤ |x| ≤ 6.2) are flat at exactly y = 0 (machines spawn at ±4.6 as usual);
  *   • slopes stay gentle (≲ 12°) — the approved motors were tuned on flat ground;
  *   • shapes are smooth (cos² curves), so nothing has a sharp lip for a chassis to catch on.
  */
-export const HILL_MAPS: { name: string; shape: (a: number) => number }[] = [
+export const HILL_MAPS: { name: string; hint: string; shape: (a: number) => number }[] = [
   {
     // a hollow between the pads with a low dirt ridge in the bottom for drills to chew through
     name: "Muddy Hollow",
+    hint: "A dip in the middle with a ridge to dig through",
     shape: (a) =>
       a < 3.4
         ? -0.45 * bump(a, 0, 3.4) + RIDGE_H * bump(a, 0, RIDGE_W)
@@ -121,12 +109,14 @@ export const HILL_MAPS: { name: string; shape: (a: number) => number }[] = [
     // a raised flat-topped mound (a "mesa") in the middle with long ramps up from both pads,
     // and deep valleys behind each pad before the ground climbs to the ends
     name: "Mole Mound",
+    hint: "Fight for the high ground",
     shape: (a) =>
       a < 3.4 ? 0.32 * (a < 1.0 ? 1 : bump(a, 1.0, 2.4)) : a < 6.2 ? 0 : -0.24 * bump(a, 8.6, 2.4) + rise(a, 8.6, 0.45),
   },
   {
     // two gentle humps between the pads (they meet in a small dip in the very middle), then rolling waves
     name: "Rolling Lawn",
+    hint: "Gentle waves all the way",
     shape: (a) =>
       a < 3.4 ? 0.24 * bump(a, 1.7, 1.7) : a < 6.2 ? 0 : 0.28 * bump(a, 8.2, 2.0) - 0.12 * bump(a, 11, 1.4) + rise(a, 10.6, 0.28),
   },
@@ -157,6 +147,7 @@ export class HillsTerrain extends Terrain {
 
   /** Which handmade map this match uses (index into HILL_MAPS). */
   map: number;
+  override readonly diggable = true;
   constructor(world: R.World, map = Math.floor(Math.random() * HILL_MAPS.length)) {
     super(world, true); // walls + bulldozers + clods from Terrain, but NO flat floor
     this.map = map;
@@ -483,10 +474,11 @@ function voxelTexture() {
  * Make the ground for a new match: the approved FLAT arena, unless the player switched on
  * "Experimental: Hills & digging arena" in Settings (then the voxel hills arena).
  */
-export function createTerrain(world: R.World): Terrain {
-  if (!hillsEnabled()) return new Terrain(world);
+/** @param arena −1 = the flat lawn, 0… = that hill map. Left out: flat, or a random hill map if setHillsEnabled(true). */
+export function createTerrain(world: R.World, arena?: number): Terrain {
+  if (arena === undefined ? !hillsEnabled() : arena < 0) return new Terrain(world);
   // lead (v0.1.13): the hills are SMOOTH now (TCS density terrain, ./smoothHills.ts).
   // The old block arena is kept for comparison: open the game with ?hills=blocks.
   const blocks = typeof location !== "undefined" && /[?&]hills=blocks\b/.test(location.search);
-  return blocks ? new HillsTerrain(world) : new SmoothHillsTerrain(world);
+  return blocks ? new HillsTerrain(world, arena) : new SmoothHillsTerrain(world, arena);
 }

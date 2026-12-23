@@ -560,7 +560,11 @@ body.dragging-part{cursor:grabbing}
 .intro-card.rival{animation:introRight .35s .3s cubic-bezier(.2,1.3,.4,1) both;flex-direction:row-reverse;text-align:right;padding:10px 10px 10px 16px}
 .intro-card b{display:block;font-size:15px}
 .intro-card .intro-style{display:block;font-size:11px;opacity:.7;text-transform:uppercase;letter-spacing:.06em}
-.intro-weather{margin-top:10px;padding:4px 14px;border-radius:999px;background:var(--glass-strong);border:1px solid var(--glass-edge);font-weight:700;font-size:13px;animation:introRight .35s .5s both}
+/* v0.1.30: where the fight is: the map's name, and today's weather */
+.intro-place{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.intro-arena{display:flex;align-items:baseline;gap:8px;padding:5px 16px;border-radius:999px;background:var(--accent);color:#2b1c0c;animation:introLeft .35s .4s both}
+.intro-arena b{font:800 16px 'Exo 2',Nunito,system-ui,sans-serif}.intro-arena small{font-size:12px;font-weight:800;opacity:.8}
+.intro-weather{padding:4px 14px;border-radius:999px;background:var(--glass-strong);border:1px solid var(--glass-edge);font-weight:700;font-size:13px;animation:introRight .35s .5s both}
 .intro-card .power{display:block;font-size:11px;font-weight:900;color:var(--muted);letter-spacing:.4px}
 .intro-card .power em{font-style:normal;font:800 22px 'Exo 2',Nunito,sans-serif;color:var(--gold);margin-left:4px}
 .intro-skip{font-size:11px;font-weight:800;color:#ffffffa0}

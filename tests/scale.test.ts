@@ -7,7 +7,6 @@ import { Match, STEP } from '../src/simulation';
 import { CLASSIC_STARTER as STARTER, copyCells, stats, cellScale, partStats, type Cell } from '../src/catalog';
 import { partCollider, partOutline } from '../src/collision';
 import { planResize } from '../src/editor';
-import { setHillsEnabled } from '../src/environment/hills';
 import { WHEELS } from '../src/parts';
 await R.init();
 
@@ -70,16 +69,12 @@ await R.init();
   assert.equal(partStats('cap').hp > 0, true);
 }
 
-// 5. Muddy Hollow's centre ridge: the starter's 1× caps stop at the ridge, 1.5× caps drive over it.
-//    (The rival is parked out of the way so only the climb is measured.)
+// 5. Muddy Hollow's centre ridge: bigger wheels roll over it, small ones hang up and have to dig their way through.
+//    (Before v0.1.30 the starter's 1× caps were stuck there for good.) The rival is parked out of the way.
 {
-  setHillsEnabled(true);
-  const climb = (s: number) => {
+  const cross = (s: number) => {
     const cells = copyCells(STARTER).map((c) => (c.id === 'cap' ? { ...c, s } : c));
-    const rnd = Math.random;
-    Math.random = () => 0.1; // createTerrain picks map 0 = Muddy Hollow
-    const m = new Match(cells, {}, 1, copyCells(STARTER));
-    Math.random = rnd;
+    const m = new Match(cells, {}, 1, copyCells(STARTER), {}, 0); // map 0 = Muddy Hollow
     assert.equal((m.terrain as any).map, 0, 'Muddy Hollow');
     const e: any = m.enemy;
     for (const b of [e.body, ...e.parts.filter((p: any) => p.wheelBody).map((p: any) => p.wheelBody)]) {
@@ -87,21 +82,21 @@ await R.init();
       b.setTranslation({ x: t.x + 30, y: t.y + 20, z: t.z }, true);
       b.setBodyType(R.RigidBodyType.Fixed, true);
     }
+    m.terrain.closeIn = () => {};
     m.auto = false;
     m.input = { drive: 1, tool: false, boost: false };
-    let maxX = -99;
-    for (let i = 0; i < 60 * 15 && !m.result; i++) {
-      m.tick(STEP);
-      maxX = Math.max(maxX, (m.player as any).body.translation().x);
-    }
+    let dug = 0;
+    const carve = m.terrain.carve.bind(m.terrain);
+    m.terrain.carve = (x: number, a?: number) => (dug++, carve(x, a));
+    while (m.elapsed < 20 && !m.result && m.player.x < 3) m.tick(STEP);
+    const out = { time: m.elapsed, x: m.player.x, dug };
     m.dispose();
-    return maxX;
+    return out;
   };
-  const small = climb(1),
-    big = climb(1.5);
-  console.log(`Muddy Hollow ridge: 1× caps reach x=${small.toFixed(2)}, 1.5× caps reach x=${big.toFixed(2)}`);
-  assert.ok(small < 0, '1× caps stop before the ridge top');
-  assert.ok(big > 3, '1.5× caps get over the ridge to the far pad');
-  setHillsEnabled(false);
+  const small = cross(1),
+    big = cross(1.5);
+  console.log(`Muddy Hollow ridge: 1× caps ${small.time.toFixed(1)}s (${small.dug} scrapes), 1.5× caps ${big.time.toFixed(1)}s (${big.dug} scrapes)`);
+  assert.ok(big.x >= 3 && small.x >= 3, 'both get to the far pad');
+  assert.ok(small.time > big.time * 1.25 && small.dug > 0 && big.dug === 0, "but big wheels are clearly faster and don't need to dig");
 }
 console.log('PASS scale');

@@ -15,10 +15,10 @@ export interface Tally { n: number; w: number; l: number; d: number; time: numbe
 export const tally = (): Tally => ({ n: 0, w: 0, l: 0, d: 0, time: 0, timeUp: 0, reasons: {}, rivals: {} });
 
 /** One whole battle on Auto. Same seed = same battle. */
-export function fight(cells: Cell[], levels: Levels, foe: RivalSetup, seed: number, t: Tally) {
+export function fight(cells: Cell[], levels: Levels, foe: RivalSetup, seed: number, t: Tally, arena?: number) {
   setLuckSeed(seed * 7919 + 11);
   setAISalt(seed);
-  const m = new Match(copyCells(cells), levels, 1, foe.cells, foe.levels);
+  const m = new Match(copyCells(cells), levels, 1, foe.cells, foe.levels, arena);
   setStyle(m.enemy, foe.style);
   m.auto = true;
   let k = 0;

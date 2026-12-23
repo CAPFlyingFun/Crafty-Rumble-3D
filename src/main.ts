@@ -25,8 +25,8 @@ import {nextView,VIEW_LABEL,VIEWS,shakeScale,type CamView} from './cameraRig'; /
 import {WorkshopEditor,planResize,planRotate,ROT_LABEL,type EditorMode} from './editor';
 import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
-// ── env: experimental hills arena toggle ──
-import {hillsEnabled,setHillsEnabled} from './environment/hills';
+// v0.1.30: battles rotate between the flat lawn and the hill maps
+import {FLAT,arenaHint,arenaName,isArenaMode,pickArena} from './arenas';
 // ── lead (v0.1.12): machine size classes (Micro / Small playable; Medium+ coming soon) ──
 // ── lead (v0.1.15): sound & music, and phone preferences (controls / sound) ──
 import {unlock as unlockAudio,setVolumes,setMusic,setEngine,sfx} from './audio/sound';
@@ -352,6 +352,7 @@ let sizePicker=false;
 let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.30',['Hills are a normal part of battles: fights rotate between the flat lawn, Muddy Hollow, Mole Mound and Rolling Lawn','Settings → Arena: Mix, Flat lawn or Hills & digging','Stuck on a bump? Your machine now scrapes the dirt away until it breaks free','Machines leaning at a slant get back up instead of freezing']],
  ['v0.1.29',['Bulldozer blades bite: get pinned against one and it grinds your machine down, with sparks','A quick bump is still free, so push your rival into the steel and get off it yourself']],
  ['v0.1.28',['Two big toy bulldozers replace the wooden crates at the ends of the arena','After 12 seconds they drive toward each other and push the machines together, so there is nowhere to hide','Rivals know their room is shrinking and push out when a blade is behind them']],
  ['v0.1.27',['Fights are decisive again: hits land the moment two parts touch (many were being missed)','A blow on a weapon now shakes the block that holds it, so machines really come apart','Real sizes: sugar cubes, corks, erasers, toy bricks and rubber bands are their true size, with little toothpick pegs','Fairer rivals early on, and no more waiting around when both batteries are flat']],
@@ -521,7 +522,7 @@ function settingsModal(){const g=getGraphics(),onOff=(k:string,on:boolean)=>`<se
  <label class="setting">Battle driving<select data-setting="drive"><option value="manual" ${driving()==='manual'?'selected':''}>Manual</option><option value="auto" ${driving()==='auto'?'selected':''}>Auto (AI drives)</option></select></label>
  <label class="setting">Sandbox<small>all parts, no rewards</small>${onOff('sandbox',sandbox)}</label>
  <label class="setting">Collision shapes<small>debug</small>${onOff('collision',collisionDebug.show)}</label>
-  <label class="setting">Hills &amp; digging<small>experimental arena · next match</small>${onOff('hills',hillsEnabled())}</label></div>
+  <label class="setting">Arena<small>next battle</small><select data-setting="arena">${([['mix','Mix (rotates)'],['flat','Flat lawn'],['hills','Hills & digging']] as const).map(([v,l])=>`<option value="${v}" ${getPrefs().arena===v?'selected':''}>${text(l)}</option>`).join('')}</select></label></div>
  <div class="settings-col"><h3>Graphics</h3>
  <label class="setting">Quality<small>${g.quality==='auto'?'adjusts to keep it smooth':'fixed'}</small><select data-setting="quality">${(['auto','low','medium','high'] as const).map(v=>`<option value="${v}" ${g.quality===v?'selected':''}>${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
  <label class="setting">Glass effects<small>blur behind panels</small>${onOff('glass',g.glass)}</label>
@@ -630,7 +631,9 @@ function start(test=false,practiceRun=false){editor?.reset();if(!readyPhysics||!
  held.clear();testDrive=test;lastRewards=null;setAISalt(Date.now()%100000);koShown=false;dmgSeen=new WeakSet();dmgBucket={};// ── ai: pick a named rival from the roster by TROPHIES (sandbox: any rival; test drive: the classic starter) ──
  // Practice: an easy rival at LV 1 for a small, sure coin payout (no trophies at stake).
  rival=null;practice=practiceRun&&!sandbox&&!test;
- if(test)match=new Match(blueprint(),save.levels,1);
+ // v0.1.30: which ground? (a test drive is on the flat lawn unless you asked for hills only)
+ const mode=getPrefs().arena;battleGround=test&&mode==='mix'?FLAT:pickArena(mode,save.battles??0,battleGround,Math.random());
+ if(test)match=new Match(blueprint(),save.levels,1,undefined,undefined,battleGround);
  else{const seed=save.battles+Date.now()%997,me={cells:blueprint(),levels:save.levels};
   // real battles: matchmaking by POWER (±15%) inside your trophy band; sandbox: any rival; practice: an easy one
   rival=sandbox?setupRival(RIVALS[Math.floor(Math.random()*RIVALS.length)],save.trophies,me):practice?setupRival(practiceRival(save.trophies,seed),save.trophies,me,true):matchRival(save.trophies,seed,save.recentRivals,save.lossStreak,me);
@@ -639,7 +642,7 @@ function start(test=false,practiceRun=false){editor?.reset();if(!readyPhysics||!
    for(let k=1;k<=12&&validateClass(rival.cells,'micro');k++)rival=matchRival(save.trophies,seed+k*31,save.recentRivals,save.lossStreak,me);
    if(validateClass(rival.cells,'micro'))rival=setupRival(RIVAL_BY_ID['sugar-rush'],save.trophies,me)}
   rival.playerPower=machinePower(me.cells,me.levels);
-  match=new Match(blueprint(),save.levels,1,rival.cells,rival.levels);setStyle(match.enemy,rival.style)}
+  match=new Match(blueprint(),save.levels,1,rival.cells,rival.levels,battleGround);setStyle(match.enemy,rival.style)}
  // ── end ai ──
  match.auto=driving()==='auto';rewarded=false;dozersShown=false;view.setMatch(match);intro={start:performance.now(),test,key:''};page='arena';render()}
 function leave(to:Page='home'){intro=null;if(match){view?.setMatch(null);match=null}testDrive=false;page=to}
@@ -747,7 +750,7 @@ app.addEventListener('change',e=>{const a=e.target as HTMLSelectElement,k=a.data
  else if(k==='glass')setGraphics({glass:a.value==='on'});
  else if(k==='fps')setGraphics({fps:a.value==='on'});
  else if(k==='collision'){collisionDebug.show=a.value==='on';try{localStorage.setItem('crafty-rumble-debug-colliders',a.value)}catch{}}
- else if(k==='hills')setHillsEnabled(a.value==='on'); // ── env: used from the next match ──
+ else if(k==='arena'){if(isArenaMode(a.value))setPref('arena',a.value)} // v0.1.30: used from the next battle
  else if(k==='sandbox'){sandbox=a.value==='on';if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);undoStack=[];redoStack=[];editor?.reset()} // a different machine: start a fresh undo history
  persist();render()});
 
@@ -795,6 +798,8 @@ setInterval(()=>{if(page==='home'&&!settings&&!paletteDrag)render()},60000);
 // Before control starts: "Finding opponent…" → both machines with name + POWER → 3 · 2 · 1 · RUMBLE!
 // The match doesn't tick until it ends (≈3.7 s; a test drive only gets the countdown). Tap to skip.
 let intro:{start:number;test:boolean;key:string}|null=null;
+/** v0.1.30: the ground of the current (or last) battle, see arenas.ts. */
+let battleGround:number|null=null;
 const INTRO={find:.7,vs:2.1,count:.4,end:3.7};
 // QA only: ?debug&introScale=8 plays the intro 8× slower so screenshots can catch each step
 const INTRO_SCALE=/[?&]debug\b/.test(location.search)?Number(new URLSearchParams(location.search).get('introScale'))||1:1;
@@ -806,12 +811,14 @@ function introCard(side:'you'|'rival'){const you=side==='you',m=match!;
  return `<div class="intro-card ${side}"><div class="avatar ${you?'':'rival-av'}" ${col?`style="background:${col}"`:''}>${you?'YOU':rival?text(rival.rival.name.slice(0,3).toUpperCase()):'BOT'}</div><div><b>${text(name)}</b>${style}<span class="power">⚡ POWER <em>${fmt(power)}</em></span></div></div>`}
 // lead (v0.1.11): today's weather for this battle, from the sky agent's Atmosphere
 function weatherChip(){const p=view?.atmosphere?.weather.preset;return p?`<div class="intro-weather">${p.icon} ${text(p.label)}</div>`:''}
+// v0.1.30: the map's name and what's special about it
+const arenaChip=()=>battleGround===null?'':`<div class="intro-arena"><b>${text(arenaName(battleGround))}</b><small>${text(arenaHint(battleGround))}</small></div>`;
 function updateIntro(now:number,dt:number){if(!intro||!match)return;if(match.paused){intro.start+=dt*1000;return}
  let t=(now-intro.start)/1000/INTRO_SCALE;if(intro.test)t+=INTRO.vs;   // test drive: countdown only
  const el=$('intro');if(t>=INTRO.end||!el){intro=null;el?.remove();coach();return}
  let key:string,html:string;
  if(t<INTRO.find){key='find';html=`<div class="intro-find"><i class="spinner"></i>Finding opponent…</div>`}
- else if(t<INTRO.vs){key='vs';html=`<div class="intro-find found">Opponent found!</div><div class="intro-vs">${introCard('you')}<b class="vs lil">VS</b>${introCard('rival')}</div>${weatherChip()}<small class="intro-skip">tap to skip</small>`}
+ else if(t<INTRO.vs){key='vs';html=`<div class="intro-find found">Opponent found!</div><div class="intro-vs">${introCard('you')}<b class="vs lil">VS</b>${introCard('rival')}</div><div class="intro-place">${arenaChip()}${weatherChip()}</div><small class="intro-skip">tap to skip</small>`}
  else{const n=Math.floor((t-INTRO.vs)/INTRO.count);key='c'+n;html=`<div class="count lil ${n>=3?'go':''}">${n>=3?'RUMBLE!':3-n}</div>`}
  if(key!==intro.key){intro.key=key;el.innerHTML=html;if(key[0]==='c')sfx.count(key==='c3')}} // lead v0.1.15: countdown beeps
 app.addEventListener('click',e=>{if(intro&&(e.target as HTMLElement).closest('#intro')){intro.test=false;intro.start=performance.now()-(INTRO.vs+3*INTRO.count)*1000*INTRO_SCALE}});
