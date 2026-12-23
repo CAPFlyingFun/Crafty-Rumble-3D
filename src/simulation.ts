@@ -54,6 +54,9 @@ import {
   JOINT_FLOOR,
   WEAPON_GUARD,
   MOUNT_SHOCK,
+  BLADE_DPS,
+  BLADE_GRACE,
+  BLADE_BITE,
 } from "./combat";
 // ── weapons: weapon behaviours + effect events (v0.1.11) ──
 import { WEAPONS, type WeaponFx } from "./weapons/defs";
@@ -1485,6 +1488,50 @@ export class Match {
     }
     return hit;
   }
+  /** v0.1.29: seconds each machine has been pressed against a blade, and until its next bite. */
+  private pressed = new Map<Rover, { time: number; next: number }>();
+  /** v0.1.29: total damage the blades did to each machine (for tests and balance checks). */
+  bladeDamage = new Map<Rover, number>();
+  /**
+   * v0.1.29: parts pinned against a bulldozer's blade get ground down (numbers in combat.ts). Only while the
+   * bulldozers are moving in, and never while they're backing off to help a tipped machine.
+   */
+  blades(dt: number) {
+    if (!this.terrain.closing || this.terrain.dozeSpeed < -0.01) return;
+    for (const rover of [this.player, this.enemy]) {
+      const hit = new Set<Live>();
+      for (const blade of this.terrain.wallColliders)
+        this.world.contactPairsWith(blade, (other) => {
+          const o = this.owner.get(other.handle);
+          if (!o || o.rover !== rover || !o.part.active || hit.has(o.part)) return;
+          this.world.contactPair(blade, other, (man) => {
+            if (touchingNow(man)) hit.add(o.part);
+          });
+        });
+      let p = this.pressed.get(rover);
+      if (!p) this.pressed.set(rover, (p = { time: 0, next: 0 }));
+      if (!hit.size) {
+        // a bounce off the steel doesn't reset the clock at once, getting away does
+        p.time = Math.max(0, p.time - dt * 2);
+        continue;
+      }
+      p.time += dt;
+      p.next -= dt;
+      if (p.time < BLADE_GRACE || p.next > 0) continue;
+      p.next = BLADE_BITE;
+      this.fxStyle = "metal";
+      // (in part order, so a replay always goes the same way)
+      for (const part of rover.active.filter((x) => hit.has(x))) {
+        const bite = ((BLADE_DPS * BLADE_BITE) / hit.size) * toughness(part.cell.id),
+          real = this.damage(rover, part, bite, bite * TOOL_BOND_SHARE);
+        this.bladeDamage.set(rover, (this.bladeDamage.get(rover) ?? 0) + real);
+        // sparks fly off the steel where the part rubs it
+        const at = rover.position(part), side = Math.sign(at.x) || 1;
+        pushFx(this.fx, { kind: "clash", x: side * this.terrain.half, y: at.y, z: at.z, dir: -side, power: 9, color: 0xffc46b, style: "metal" });
+      }
+      this.fxStyle = undefined;
+    }
+  }
   /** v0.1.27: the block a weapon is bolted to: the one behind it if there is one, else any touching block. */
   mountOf(rover: Rover, tool: Live) {
     const c = tool.cell;
@@ -1590,6 +1637,7 @@ export class Match {
     this.slams(dt); // weapons: flipped machines crash down on their own parts
     this.terrain.afterStep(this.player, this.enemy, dt); // ── env: digging in the experimental hills arena (no-op on the flat arena) ──
     this.crashes(dt);
+    this.blades(dt); // v0.1.29: the bulldozers grind whatever is pinned against them
     // forget hits that are too old to show as floating numbers
     while (
       this.hits.length &&
