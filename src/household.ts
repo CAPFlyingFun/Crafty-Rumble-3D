@@ -408,15 +408,18 @@ export const HOUSEHOLD_BUILD: Record<HouseholdId, (g: T.Group, c: number) => voi
     // a clockwork tin box: a turning wind-up key on top and a spinning gear on the side
     const tin = mat(c, 0.35, 0.6),
       brass = mat(0xd5a54a, 0.3, 0.85);
-    box(g, 0, 0, 0, 0.96, 0.8, 0.96, tin);
-    for (const y of [-0.44, 0.44]) box(g, 0, y, 0, 0.96, 0.08, 0.96, mat(0x2a4d78, 0.4, 0.6));
-    for (let i = 0; i < 3; i++) box(g, 0.485, -0.2 + i * 0.2, 0, 0.01, 0.06, 0.7, mat(0xf2ead8, 0.6)); // painted stripes
+    // v0.1.30: everything fits inside its own block. (The key used to stick up into whatever was placed on top.)
+    // The tin box is low, and four corner posts carry the part above, with the key turning between them.
+    box(g, 0, -0.17, 0, 0.96, 0.54, 0.96, tin);
+    for (const y of [-0.45, 0.12]) box(g, 0, y, 0, 0.96, 0.07, 0.96, mat(0x2a4d78, 0.4, 0.6));
+    for (const x of [-0.43, 0.43]) for (const z of [-0.43, 0.43]) box(g, x, 0.31, z, 0.09, 0.34, 0.09, mat(0x2a4d78, 0.4, 0.6));
+    for (let i = 0; i < 3; i++) box(g, 0.485, -0.33 + i * 0.16, 0, 0.01, 0.05, 0.7, mat(0xf2ead8, 0.6)); // painted stripes
     const key = spinner(g, 'windup-key', 'y', 0.35);
-    key.position.y = 0.48;
-    cyl(key, 0, 0.12, 0, 0.04, 0.24, brass, 'y', true);
-    for (const x of [-0.16, 0.16]) ring(key, x, 0.28, 0, 0.13, 0.6, brass, 'z');
+    key.position.y = 0.15;
+    cyl(key, 0, 0.06, 0, 0.04, 0.14, brass, 'y', true);
+    for (const x of [-0.14, 0.14]) ring(key, x, 0.2, 0, 0.115, 0.6, brass, 'z');
     const gear = spinner(g, 'windup-gear', 'z', 0.6);
-    gear.position.z = 0.49;
+    gear.position.set(0, -0.17, 0.49);
     cyl(gear, 0, 0, 0, 0.26, 0.04, brass, 'z');
     for (let i = 0; i < 10; i++) {
       const a = (i * Math.PI) / 5,

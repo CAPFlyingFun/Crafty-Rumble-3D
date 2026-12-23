@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { BY_ID, CELL, cellRot, cellScale, copyCells, key, packRot, SCALE_MAX, SCALE_MIN, SCALE_STEP, buildCheck, TOUCH_RULE, wheel, type Cell, type PartId } from './catalog';
-import { createPart, WHEELS } from './parts';
+import { createPart, rotQuat, WHEELS } from './parts';
+import { fitBox, fitMachine } from './snug';
 import { BIG_WHEEL } from './household'; // ── parts ──
 
 /** v0.1.21: 'resize' = tap a part, then grow/shrink it with the − / + panel (like Blender's S key). */
@@ -262,6 +263,8 @@ export class WorkshopEditor {
   private ghost = new T.Group();
   private ghostModel: T.Group | null = null;
   private ghostPart: PartId | null = null;
+  /** The ghost model's normal scale (the grid's size × the part's real size). */
+  private ghostScale = new T.Vector3(1, 1, 1);
   private outline: T.LineSegments;
   private sourceOutline: T.LineSegments;
   private source: Cell | null = null;
@@ -363,7 +366,22 @@ export class WorkshopEditor {
   private setSource(c: Cell | null) {
     this.source = c;
     this.sourceOutline.visible = !!c;
-    if (c) this.sourceOutline.position.set(c.x * CELL, c.y * CELL, c.z * CELL);
+    if (c) this.hug(this.sourceOutline, this.hooks.cells(), c);
+  }
+  /**
+   * v0.1.30: fit an outline box around a part as it really is: its true size, resized, turned, and slid snug
+   * against its neighbour. (The boxes used to be one full block for everything.) Returns how far the part sits
+   * from the middle of its block.
+   */
+  private hug(box: T.LineSegments, cells: Cell[], c: Cell, at: Point = { x: 0, y: 0, z: 0 }) {
+    const i = cells.findIndex((o) => same(o, c));
+    if (i < 0) return new T.Vector3();
+    const fit = fitMachine(cells)[i],
+      { center, size } = fitBox(cells[i], fit),
+      air = 0.04; // a hair of space, so the lines don't sink into the part
+    box.position.set(center[0] - at.x, center[1] - at.y, center[2] - at.z).multiplyScalar(CELL);
+    box.scale.set(size[0] + air, size[1] + air, size[2] + air).divideScalar(1.02);
+    return new T.Vector3(...fit.offset).multiplyScalar(CELL);
   }
   /** v0.1.21 Resize mode: outline the part being resized (main.ts calls this again after each size change). */
   highlight(c: Cell | null) {
@@ -444,6 +462,12 @@ export class WorkshopEditor {
     this.lastKey = hash;
     this.ghost.position.set(plan.target.x * CELL, plan.target.y * CELL, plan.target.z * CELL);
     this.ghost.visible = true;
+    // v0.1.30: show the part exactly as it will sit (real size, its own resize and turn, snug to its neighbour).
+    // On a spot that isn't allowed, show it as if it were there anyway.
+    const moving = this.pending?.mode === 'move' ? this.pending.source : this.hooks.mode() === 'move' ? this.source : null,
+      placed: Cell = plan.next?.find((c) => same(c, plan.target)) ?? { ...plan.target, id: plan.part, ...(moving?.s !== undefined ? { s: moving.s } : {}), ...(moving?.r !== undefined ? { r: moving.r } : {}) },
+      layout = plan.next ?? [...this.hooks.cells().filter((c) => !same(c, plan.target) && !(moving && same(c, moving))), placed],
+      slide = this.hug(this.outline, layout, placed, plan.target);
     const line = this.outline.material as T.LineBasicMaterial;
     line.color.setHex(plan.next ? 0x9eeab1 : plan.noop ? 0xe3bd79 : 0xff7c70);
     if (this.ghostPart !== plan.part) {
@@ -454,6 +478,7 @@ export class WorkshopEditor {
         this.ghostModel.removeFromParent();
       }
       this.ghostModel = createPart(plan.part);
+      this.ghostScale.copy(this.ghostModel.scale);
       this.ghostPart = plan.part;
       this.ghostModel.traverse((o) => {
         if (o instanceof T.Mesh) {
@@ -469,6 +494,10 @@ export class WorkshopEditor {
       });
       this.ghost.add(this.ghostModel);
     }
+    this.ghostModel!.position.copy(slide);
+    this.ghostModel!.quaternion.copy(rotQuat(placed));
+    this.ghostModel!.scale.copy(this.ghostScale).multiplyScalar(cellScale(placed));
+    this.axes.position.copy(slide);
     this.ghostModel!.visible = this.hooks.mode() !== 'remove' && !plan.noop;
     this.hooks.hint(plan.message);
   }

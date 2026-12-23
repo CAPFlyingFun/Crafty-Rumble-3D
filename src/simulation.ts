@@ -80,6 +80,9 @@ function touchingNow(man: R.TempContactManifold) {
 
 /** v0.1.27: both machines out of energy for this long → the fight is decided on HP. */
 export const FLAT_SECONDS = 2.5;
+/** v0.1.30: faster than this is a physics glitch, not driving (boost ≈ 7, the biggest flipper launch ≈ 9). */
+const MAX_SPEED = 11,
+  MAX_SPIN = 14;
 /** v0.1.27: each machine's motors run up to this much stronger or weaker in a match. */
 const MOTOR_LUCK = 0.05;
 export const MATCH_SECONDS = 120,
@@ -1509,6 +1512,37 @@ export class Match {
     return hit;
   }
   /**
+   * v0.1.30 safety net. Parts jammed into the ground or a wall can make the physics engine "pop" a machine out at
+   * absurd speed (found by scripts/fuzz.ts: 36 units a second, then through the floor). Nothing in the game moves
+   * faster than about 10, so anything beyond MAX_SPEED is a glitch: cap it. And a machine that still ends up under
+   * the ground is put back on top.
+   */
+  private keepSane() {
+    for (const r of [this.player, this.enemy]) {
+      const bodies = [r.body, ...r.active.flatMap((p) => (p.wheelBody ? [p.wheelBody] : []))],
+        v = r.body.linvel(),
+        speed = Math.hypot(v.x, v.y);
+      if (speed > MAX_SPEED) {
+        const k = MAX_SPEED / speed;
+        for (const b of bodies) {
+          const w = b.linvel();
+          b.setLinvel({ x: w.x * k, y: w.y * k, z: w.z * k }, true);
+        }
+      }
+      const spin = r.body.angvel().z;
+      if (Math.abs(spin) > MAX_SPIN) r.body.setAngvel({ x: 0, y: 0, z: Math.sign(spin) * MAX_SPIN }, true);
+      const at = r.body.translation(),
+        ground = this.terrain.at(at.x);
+      if (at.y > ground - 0.5) continue;
+      const lift = ground + 1 - at.y;
+      for (const b of bodies) {
+        const t = b.translation();
+        b.setTranslation({ x: t.x, y: t.y + lift, z: t.z }, true);
+        b.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      }
+    }
+  }
+  /**
    * v0.1.30: BEACHED? On the hills a low belly or a long nose can hang up on the ground: the wheels push, nothing
    * moves. Real dirt would give way, so it does: the parts resting on it scrape a little off until they're free.
    */
@@ -1683,6 +1717,7 @@ export class Match {
       Math.max(-1, ...[this.player, this.enemy].map((r) => (r.isTipped ? Math.abs(r.x) : -1))));
     this.player.wallHalf = this.enemy.wallHalf = this.terrain.half;
     this.world.step(this.events);
+    this.keepSane(); // v0.1.30
     // tool hits: each machine's tool timers tick down in its own strike() call
     this.beams.length = 0; // weapons: beams are redrawn every step
     // ── weapons: fair turn order — the two machines take turns striking first each step, so when

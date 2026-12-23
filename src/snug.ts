@@ -13,7 +13,7 @@
  */
 import * as T from 'three';
 import {CELL,cellScale,isCockpit,wheel,type Cell} from './catalog';
-import {createPart,lookKey,rotQuat} from './parts';
+import {createPart,lookKey,rotQuat,WHEELS} from './parts';
 
 type V3=[number,number,number];
 /** The space a part really fills around its own centre, in cell units. */
@@ -67,6 +67,26 @@ export function fitMachine(cells:Cell[],face=1):Fit[]{
   mid[a]=(face1+face2)/2;
   out[owner].pegs.push({axis:a,at:mid,length:face2-face1+PEG_SINK*2})}});
  return out}
+
+/** v0.1.30: the box a part really fills (cell units on the machine): its real size, turned, resized and snug. */
+export function fitBox(c:Cell,fit:Fit,face=1):{center:V3;size:V3}{
+ const e=extentOf(c,face),p:V3=[c.x,c.y,c.z];
+ return{center:p.map((v,a)=>v+fit.offset[a]+(e.lo[a]+e.hi[a])/2) as V3,size:e.hi.map((h,a)=>h-e.lo[a]) as V3}}
+
+/**
+ * v0.1.30: a part that hangs lower than the wheels drags on the ground and the machine can't roll (easy to do with
+ * the Size tool: a 2× block reaches half a block further down). Returns that part, or null when it all clears.
+ */
+/** Up to this deep (cells) the wheels and the rounded hitboxes still carry the machine: it drives fine. */
+const DRAG_SLACK=.1;
+export function draggingPart(cells:Cell[]):Cell|null{
+ const fits=fitMachine(cells);let ground=Infinity;
+ const bottom=cells.map((c,i)=>{const w=WHEELS[c.id];if(w)return c.y-w.radius*cellScale(c);const b=fitBox(c,fits[i]);return b.center[1]-b.size[1]/2});
+ cells.forEach((c,i)=>{if(wheel(c.id))ground=Math.min(ground,bottom[i])});
+ if(!Number.isFinite(ground))return null;
+ let worst:Cell|null=null,low=ground-DRAG_SLACK;
+ cells.forEach((c,i)=>{if(!wheel(c.id)&&bottom[i]<low){low=bottom[i];worst=c}});
+ return worst}
 
 let pegGeo:T.CylinderGeometry|undefined,pegMat:T.MeshStandardMaterial|undefined;
 /**
