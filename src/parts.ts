@@ -281,11 +281,18 @@ const BUILD:Record<PartId,(g:T.Group,c:number)=>void>={
   for(const z of [-.225,.225])cyl(g,0,0,z,.3,.02,0xa3aba5,'z',.7);
   for(const z of [-.235,.235])cyl(g,0,0,z,.1,.02,0x5b6462,'z',.8);
  },
- track:(g,c)=>{ // mini tank track: a belt loop around three rollers
-  box(g,0,0,0,.7,.6,.42,0x2b312e);
-  for(const x of [-.35,.35])cyl(g,x,0,0,.3,.42,0x2b312e,'z');
-  for(const x of [-.32,0,.32])for(const z of [-.22,.22])cyl(g,x,0,z,.2,.03,c,'z',.6);
-  for(let i=0;i<8;i++){const x=-.42+i*.12;box(g,x,.31,0,.06,.04,.46,0x6a756c);box(g,x,-.31,0,.06,.04,.46,0x6a756c)}
+ track:(g,c)=>{ // mini tank track: a belt loop around three road wheels and two small top rollers
+  // v0.1.30: it reaches 0.62 down, like the other wheels. (It used to stop at 0.33, above the bottom of a block, so
+  // the machine slid along on its cockpit while the tracks spun in the air.)
+  const rubber=0x2b312e;
+  box(g,0,-.36,0,.8,.46,.42,rubber);box(g,0,-.02,0,.5,.66,.42,rubber);
+  for(const x of [-.36,.36])cyl(g,x,-.36,0,.23,.42,rubber,'z');
+  for(const x of [-.2,.2])cyl(g,x,.12,0,.2,.42,rubber,'z');
+  for(const k of [-1,1]){const side=box(g,k*.33,-.12,0,.3,.5,.42,rubber);side.rotation.z=k*.34} // the belt slopes up to the top rollers
+  for(const x of [-.36,0,.36])for(const z of [-.22,.22])cyl(g,x,-.36,z,.17,.03,c,'z',.6);
+  for(const x of [-.2,.2])for(const z of [-.22,.22])cyl(g,x,.12,z,.12,.03,c,'z',.6);
+  for(let i=0;i<7;i++)box(g,-.36+i*.12,-.6,0,.06,.04,.46,0x6a756c); // cleats on the ground
+  for(let i=0;i<4;i++)box(g,-.18+i*.12,.33,0,.06,.04,.46,0x6a756c); // and over the top
   axleStub(g);
  },
  battery:(g,c)=>{ // toy battery held between two full-size end plates

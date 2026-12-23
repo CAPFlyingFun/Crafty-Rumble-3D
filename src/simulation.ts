@@ -80,6 +80,9 @@ function touchingNow(man: R.TempContactManifold) {
 
 /** v0.1.27: both machines out of energy for this long → the fight is decided on HP. */
 export const FLAT_SECONDS = 2.5;
+/** v0.1.30: faster than this is a physics glitch, not driving (boost ≈ 7, the biggest flipper launch ≈ 9). */
+const MAX_SPEED = 11,
+  MAX_SPIN = 14;
 /** v0.1.27: each machine's motors run up to this much stronger or weaker in a match. */
 const MOTOR_LUCK = 0.05;
 export const MATCH_SECONDS = 120,
@@ -215,7 +218,14 @@ const RAY_SLACK = 0.12;
 /** Self-righting: start when tipped more than this angle (radians, ~60°) for longer than RIGHT_DELAY s. */
 const TIP_ANGLE = Math.PI / 3,
   RIGHT_DELAY = 1,
-  RIGHT_DONE = Math.PI / 7; // stop helping once back within ~25° of upright
+  RIGHT_DONE = Math.PI / 7, // stop helping once back within ~25° of upright
+  TIP_SLANT = 0.75; // (~43°) below this the wheels can usually still push
+/** v0.1.30: driving but going nowhere for this long (s) = beached: scrape the dirt away (see plow). */
+const BEACHED_AFTER = 0.8,
+  BEACHED_MOVE = 0.35, // …within this distance (units)
+  PLOW_EVERY = 0.2,
+  PLOW_BITE = 0.025,
+  NOSE_UP = 10;
 
 /** Read an optional number field from a catalog part (Agent B adds these), or use a default. */
 function stat(
@@ -272,6 +282,10 @@ export class Rover {
    * (toward the player's wall). No two toy motors are exactly alike, so now it can go either way.
    */
   form = 1;
+  /** v0.1.30: which way it is trying to drive right now (−1…1), and how long it has been beached. */
+  command = 0;
+  beached = 0;
+  beachedAt = 0;
   /** Has been on its nose, tail or roof for a moment. */
   get isTipped() {
     return this.tipped > 0.3 || this.righting;
@@ -527,6 +541,7 @@ export class Rover {
       motors.length > 0 && wheels.length + tracks.length > 0; // ── parts: `motors` already only holds running motors
     const drive = canDrive ? Math.max(-1, Math.min(1, input.drive)) : 0;
     const boost = drive !== 0 && input.boost;
+    this.command = drive;
     // ── weapons: taped up? Wheels turn slower and push weaker until the tape wears off ──
     const gum = this.sticky > 0 ? this.stickyFactor : 1;
     this.sticky = Math.max(0, this.sticky - dt);
@@ -599,10 +614,16 @@ export class Rover {
     if (drive !== 0) this.lastDir = Math.sign(drive);
     // Self-righting: only after being tipped over (> ~60°) for more than ~1 second.
     const a = this.angle();
+    // v0.1.30: once tipped, the clock keeps running until it's really back up. (It used to restart at every wobble
+    // under 60°, so a machine propped at about 60° never righted itself.)
     if (Math.abs(a) > TIP_ANGLE) this.tipped += dt;
-    else this.tipped = 0;
+    else if (Math.abs(a) < RIGHT_DONE) this.tipped = 0;
+    else if (this.tipped > 0) this.tipped += dt;
     if (this.tipped > RIGHT_DELAY) this.righting = true;
-    if (Math.abs(a) < RIGHT_DONE) this.righting = false;
+    // wedged at a slant on a slope, but its wheels can reach the ground: stop heaving and drive out of it
+    const wedged = this.tipped > RIGHT_DELAY + 2 && Math.abs(a) < TIP_SLANT && Math.abs(this.body.angvel().z) < 0.3;
+    if (wedged) this.tipped = 0;
+    if (Math.abs(a) < RIGHT_DONE || wedged) this.righting = false;
     if (this.righting) {
       // Twist back toward upright (the shorter way round). It starts gentle and slowly gets stronger
       // the longer the machine stays stuck, plus a little damping so it doesn't overshoot.
@@ -754,9 +775,11 @@ export class Match {
     // ── ai: rival roster (src/rivals.ts) passes the rival's own part levels ──
     rivalLevelsIn?: Partial<Record<PartId, number>>,
     // ── end ai ──
+    /** v0.1.30: which ground (src/arenas.ts): −1 = flat lawn, 0… = a hill map. */
+    arena?: number,
   ) {
     this.world.timestep = STEP;
-    this.terrain = createTerrain(this.world); // ── env: flat arena unless "Experimental: Hills" is on ──
+    this.terrain = createTerrain(this.world, arena); // ── env ──
     this.scene.add(this.terrain.group);
     // Rival grows step by step with your rank, so the next fight is always a bit harder but fair:
     //  tier 1 = starter (ram) · tier 2 = starter with every part at level 2 · tier 3 = swaps the ram for a drill
@@ -1488,6 +1511,80 @@ export class Match {
     }
     return hit;
   }
+  /**
+   * v0.1.30 safety net. Parts jammed into the ground or a wall can make the physics engine "pop" a machine out at
+   * absurd speed (found by scripts/fuzz.ts: 36 units a second, then through the floor). Nothing in the game moves
+   * faster than about 10, so anything beyond MAX_SPEED is a glitch: cap it. And a machine that still ends up under
+   * the ground is put back on top.
+   */
+  private keepSane() {
+    for (const r of [this.player, this.enemy]) {
+      const bodies = [r.body, ...r.active.flatMap((p) => (p.wheelBody ? [p.wheelBody] : []))],
+        v = r.body.linvel(),
+        speed = Math.hypot(v.x, v.y);
+      if (speed > MAX_SPEED) {
+        const k = MAX_SPEED / speed;
+        for (const b of bodies) {
+          const w = b.linvel();
+          b.setLinvel({ x: w.x * k, y: w.y * k, z: w.z * k }, true);
+        }
+      }
+      const spin = r.body.angvel().z;
+      if (Math.abs(spin) > MAX_SPIN) r.body.setAngvel({ x: 0, y: 0, z: Math.sign(spin) * MAX_SPIN }, true);
+      const at = r.body.translation(),
+        ground = this.terrain.at(at.x);
+      if (at.y > ground - 0.5) continue;
+      const lift = ground + 1 - at.y;
+      for (const b of bodies) {
+        const t = b.translation();
+        b.setTranslation({ x: t.x, y: t.y + lift, z: t.z }, true);
+        b.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      }
+    }
+  }
+  /**
+   * v0.1.30: BEACHED? On the hills a low belly or a long nose can hang up on the ground: the wheels push, nothing
+   * moves. Real dirt would give way, so it does: the parts resting on it scrape a little off until they're free.
+   */
+  private plow(dt: number) {
+    if (!this.terrain.diggable) return;
+    for (const [r, other] of [[this.player, this.enemy], [this.enemy, this.player]] as const) {
+      // getting anywhere? (measured by ground covered, not speed: a stuck machine rocks and jitters a lot)
+      if (Math.abs(r.x - r.beachedAt) > BEACHED_MOVE || Math.abs(r.command) < 0.4 || r.righting || this.touching(r, other).length) {
+        // it moved a little: keep digging almost at once, until it is really rolling again
+        const rolling = Math.abs(r.command) < 0.4 || r.righting || Math.abs(r.body.linvel().x) > 1.2 || Math.abs(r.x - r.beachedAt) <= BEACHED_MOVE;
+        r.beached = !rolling && r.beached >= BEACHED_AFTER * 0.8 ? BEACHED_AFTER * 0.8 : 0;
+        r.beachedAt = r.x;
+        continue;
+      }
+      const before = r.beached;
+      r.beached += dt;
+      // rock the nose up onto the bump (or it would only dig itself a hole)
+      if (r.beached > BEACHED_AFTER && Math.abs(r.angle()) < 0.45) r.body.applyTorqueImpulse({ x: 0, y: 0, z: Math.sign(r.command) * NOSE_UP * r.mass() * dt }, true);
+      if (r.beached < BEACHED_AFTER || Math.floor(before / PLOW_EVERY) === Math.floor(r.beached / PLOW_EVERY)) continue;
+      // where do the parts that AREN'T wheels touch the ground?
+      const spots: number[] = [];
+      for (const part of r.active) {
+        if (part.wheelBody) continue;
+        for (const mine of [part.collider, ...(part.pieces ?? [])])
+          this.world.contactPairsWith(mine, (ground) => {
+            if (!this.terrain.bodies.includes(ground) || this.terrain.isWall(ground)) return;
+            this.world.contactPair(mine, ground, (man, flipped) => {
+              if (!touchingNow(man)) return;
+              // the contact point is in the part's own space: turn it into a place in the world
+              const at = flipped ? man.localContactPoint2(0) : man.localContactPoint1(0), q = mine.rotation(), c = mine.translation();
+              if (at) spots.push(new T.Vector3(at.x, at.y, at.z).applyQuaternion(new T.Quaternion(q.x, q.y, q.z, q.w)).x + c.x);
+            });
+          });
+      }
+      // the spots furthest along the way it wants to go are what's holding it up (three bites at most)
+      spots.sort((a, b) => (b - a) * Math.sign(r.command));
+      for (const x of spots.filter((x, i) => spots.findIndex((y) => Math.abs(x - y) < 0.25) === i).slice(0, 3)) {
+        this.terrain.carve(x, PLOW_BITE);
+        pushFx(this.fx, { kind: "dig", x, y: this.terrain.at(x), z: 0.4, dir: -Math.sign(r.command), power: 0.5, color: 0x8a6a45 });
+      }
+    }
+  }
   /** v0.1.29: seconds each machine has been pressed against a blade, and until its next bite. */
   private pressed = new Map<Rover, { time: number; next: number }>();
   /** v0.1.29: total damage the blades did to each machine (for tests and balance checks). */
@@ -1620,6 +1717,7 @@ export class Match {
       Math.max(-1, ...[this.player, this.enemy].map((r) => (r.isTipped ? Math.abs(r.x) : -1))));
     this.player.wallHalf = this.enemy.wallHalf = this.terrain.half;
     this.world.step(this.events);
+    this.keepSane(); // v0.1.30
     // tool hits: each machine's tool timers tick down in its own strike() call
     this.beams.length = 0; // weapons: beams are redrawn every step
     // ── weapons: fair turn order — the two machines take turns striking first each step, so when
@@ -1637,6 +1735,7 @@ export class Match {
     this.slams(dt); // weapons: flipped machines crash down on their own parts
     this.terrain.afterStep(this.player, this.enemy, dt); // ── env: digging in the experimental hills arena (no-op on the flat arena) ──
     this.crashes(dt);
+    this.plow(dt); // v0.1.30: a beached machine digs itself out
     this.blades(dt); // v0.1.29: the bulldozers grind whatever is pinned against them
     // forget hits that are too old to show as floating numbers
     while (

@@ -15,8 +15,8 @@
  *   • Swaying grass is moved by the GPU (wind.ts), so the CPU no longer re-places blades every frame.
  *   • Tool scuffs throw up little dirt clods that bounce and settle.
  *
- * The EXPERIMENTAL hills + digging arena lives in environment/hills.ts (a subclass of Terrain);
- * `createTerrain()` picks it only when the player switched it on in Settings.
+ * The hills + digging arenas live in environment/ (smoothHills.ts, a subclass of Terrain). Which one a
+ * battle uses is decided in src/arenas.ts.
  */
 import * as R from "@dimforge/rapier3d-compat";
 import * as T from "three";
@@ -74,6 +74,8 @@ export class Terrain {
   bodies: R.Collider[] = [];
   group = new T.Group();
   dirtHits = 0;
+  /** v0.1.30: can digging change the ground machines drive on? (Only on the hill maps: flat scuffs are just looks.) */
+  readonly diggable: boolean = false;
   /** v0.1.26 ant farm: z of the front soil face (where the ant colony's tunnels are drawn). */
   soilFaceZ = 2;
   // ── v0.1.28: the bulldozers at both ends ──
@@ -236,7 +238,7 @@ export class Terrain {
       go = !this.closing
         ? 0
         : tipped >= 0
-          ? this.half - tipped < TIPPED_ROOM && this.half < ARENA_HALF ? -2.4 : 0
+          ? this.half - tipped < TIPPED_ROOM && this.half < ARENA_HALF ? -2.4 : this.half - tipped > TIPPED_ROOM + 1 ? 1 : 0
           : this.half > CLOSE_MIN && room > CLOSE_ROOM ? 1 : 0;
     // eases in and out: a heavy machine doesn't jump to speed
     this.dozeSpeed += (go * CLOSE_SPEED - this.dozeSpeed) * Math.min(1, dt * 3);

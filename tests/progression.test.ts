@@ -53,11 +53,11 @@ assert(machinePower(STARTER)>1000&&machinePower(STARTER,{ram:3})>machinePower(ST
 // ── Styles: 'balanced' is the classic brain; mirror matches with every style stay fair and finish in time ──
 assert.equal(STYLES.balanced.aggression,.5);assert.equal(STYLES.balanced.boost,.5);assert.equal(STYLES.balanced.feint,0);
 {const m=new Match(STARTER,{});assert.equal(styleOf(m.player).id,'balanced','default style is balanced');setStyle(m.enemy,'turtle');assert.equal(styleOf(m.enemy).id,'turtle');m.dispose()}
-// a quick mirror probe (6 seeds × 3 styles; the full 16-seed probe is scripts/ai-probe.ts mirror)
+// a quick mirror probe (v0.1.30: 24 seeds × 3 styles with seeded luck; 60 seeds came out 31–29, 29–31 and 31–29, and small samples swing a lot; the full 16-seed probe is scripts/ai-probe.ts mirror)
 for(const id of ['balanced','feinter','berserker'] as StyleId[]){const t={VICTORY:0,DRAW:0,DEFEAT:0};let longest=0,shortest=999;
- for(let s=1;s<=6;s++){setAISalt(s*7919);const m=new Match(STARTER,{});setStyle(m.player,id);setStyle(m.enemy,id);while(!m.result&&m.elapsed<130)m.tick(STEP);t[m.result!]++;longest=Math.max(longest,m.elapsed);shortest=Math.min(shortest,m.elapsed);m.dispose()}
+ for(let s=1;s<=24;s++){setAISalt(s*7919);setLuckSeed(s*104729);const m=new Match(STARTER,{});setStyle(m.player,id);setStyle(m.enemy,id);while(!m.result&&m.elapsed<130)m.tick(STEP);t[m.result!]++;longest=Math.max(longest,m.elapsed);shortest=Math.min(shortest,m.elapsed);m.dispose()}
  console.log('mirror',id,t,'s',Math.round(shortest),'-',Math.round(longest));
- assert(t.VICTORY<=5&&t.DEFEAT<=5,`${id} mirror is not one-sided`);assert(shortest>=20&&longest<=121,`${id} matches have a sane length`)}
+ assert(t.VICTORY<=18&&t.DEFEAT<=18,`${id} mirror is not one-sided`);assert(shortest>=20&&longest<=121,`${id} matches have a sane length`)}
 // same seed → same result (deterministic per match seed)
 // v0.1.24: seed the hit luck too — worn hitboxes (rebuilt as parts wear) now make luck matter to the replay
 {const run=()=>{setAISalt(4242);setLuckSeed(4242);const m=new Match(STARTER,{});setStyle(m.enemy,'feinter');for(let i=0;i<60*20;i++)m.tick(STEP);const x=[m.player.x,m.enemy.x,m.damageEvents];m.dispose();return x};assert.deepEqual(run(),run(),'AI is deterministic per seed')}

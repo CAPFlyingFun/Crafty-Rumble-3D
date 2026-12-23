@@ -10,6 +10,7 @@
  * The 3D canvas is ONE element that gets moved into whichever screen needs it.
  */
 import * as R from '@dimforge/rapier3d-compat';
+import {draggingPart} from './snug';
 import { Quaternion, Vector3 } from 'three';
 import { setAISalt, setStyle } from './ai';
 // ── ai: rival roster + progression (src/rivals.ts, src/progression.ts, src/progress-ui.ts) ──
@@ -25,8 +26,8 @@ import {nextView,VIEW_LABEL,VIEWS,shakeScale,type CamView} from './cameraRig'; /
 import {WorkshopEditor,planResize,planRotate,ROT_LABEL,type EditorMode} from './editor';
 import {Match,STEP} from './simulation';
 import {collisionDebug} from './collision';
-// ── env: experimental hills arena toggle ──
-import {hillsEnabled,setHillsEnabled} from './environment/hills';
+// v0.1.30: battles rotate between the flat lawn and the hill maps
+import {FLAT,arenaHint,arenaName,isArenaMode,pickArena} from './arenas';
 // ── lead (v0.1.12): machine size classes (Micro / Small playable; Medium+ coming soon) ──
 // ── lead (v0.1.15): sound & music, and phone preferences (controls / sound) ──
 import {unlock as unlockAudio,setVolumes,setMusic,setEngine,sfx} from './audio/sound';
@@ -287,7 +288,9 @@ function upgradeCard(id:PartId){const p=BY_ID[id],lv=save.levels[id]||1,max=lv>=
 // ── end ui ──
 function editorButtons(){const tools:[EditorMode,string][]=save.build==='Fixed'?[['replace','Replace'],['resize','Size'],['rotate','Rotate']]:[['place','Attach'],['move','Move'],['remove','Remove'],['replace','Replace'],['resize','Size'],['rotate','Rotate']];
  return `<div class="seg">${tools.map(([id,n])=>`<button data-edit="${id}" class="${editMode===id?'active':''}" aria-pressed="${editMode===id}">${n}</button>`).join('')}</div>`}
-function editorHint(){return editMode==='rotate'?'Tap a part, then turn or tilt it.':editMode==='resize'?'Tap a part, then − / + to resize it (0.5× to 2×).':editMode==='move'?'Drag a block onto another face.':editMode==='remove'?'Tap a block to remove it.':editMode==='replace'?'Drag a part onto a block to swap it.':'Drag a part onto your machine.'}
+/** v0.1.30: a gentle heads-up (never blocks you) when a part hangs down to the ground, so the machine would drag. */
+function dragWarning(){const c=draggingPart(blueprint());return c?`${BY_ID[c.id].name} drags on the ground. Raise it or use bigger wheels.`:''}
+function editorHint(){return editMode==='rotate'?'Tap a part, then turn or tilt it.':editMode==='resize'?'Tap a part, then − / + to resize it (0.5× to 2×).':editMode==='move'?'Drag a block onto another face.':editMode==='remove'?'Tap a block to remove it.':editMode==='replace'?'Pick a part, then tap the block to swap.':'Drag a part onto your machine.'}
 // Ghost panel: after you drop or tap a part it waits as a see-through ghost. Nudge it one block at a
 // time with the X / Y / Z buttons (colours match the arrows on the ghost, like Blender), then ✓ Place or ✕.
 // Keyboard: ←/→ = X, ↑/↓ = Y, Q/E = Z, Enter = place, Esc = cancel.
@@ -299,7 +302,7 @@ function sizePanel(){const c=sizeCell();if(!c)return '';const s=cellScale(c),p=p
  return `<div class="size-title"><b>${text(BY_ID[c.id].name)}</b></div>
  <div class="nudge-row size"><button data-act="sizeDown" aria-label="Smaller" ${core||s<=SCALE_MIN?'disabled':''}>−</button><b class="size-val">${s}×</b><button data-act="sizeUp" aria-label="Bigger" ${core||s>=SCALE_MAX?'disabled':''}>+</button></div>
  <div class="ghost-msg ok">${core?'The cockpit stays its normal size.':`Weight ${(p.mass*scaleMass(s)).toFixed(2)} · HP ${Math.round(p.hp*scaleHp(s))}`}</div>
- <div class="ghost-actions"><button class="btn dark small" data-act="sizeCancel" aria-label="Cancel">✕</button><button class="btn dark small" data-act="sizeReset" ${s===1||core?'disabled':''}>1×</button><button class="btn green small" data-act="sizeSet" aria-label="Set size">✓ Set</button></div>`}
+ <div class="ghost-actions three"><button class="btn dark small" data-act="sizeCancel" aria-label="Cancel">✕</button><button class="btn dark small" data-act="sizeReset" ${s===1||core?'disabled':''}>1×</button><button class="btn green small" data-act="sizeSet" aria-label="Set size">✓ Set</button></div>`}
 function resizeBy(step:number,to?:number){const c=sizeCell();if(!c)return;
  const plan=planResize(blueprint(),c,to??cellScale(c)+step*SCALE_STEP,next=>classIssue(next));
  if(!plan.next){toast(plan.message);return}
@@ -321,19 +324,38 @@ function rotatePanel(){const c=sizeCell();if(!c)return '';const {yaw,tilt}=cellR
  <div class="nudge-row y"><button data-act="rotYawL" aria-label="Turn left">⟲</button><b>Turn</b><button data-act="rotYawR" aria-label="Turn right">⟳</button></div>
  <div class="nudge-row x"><button data-act="rotTiltD" aria-label="Tilt nose down">▼</button><b>Tilt</b><button data-act="rotTiltU" aria-label="Tilt nose up">▲</button></div>
  <div class="ghost-msg ok">${text(ROT_LABEL(yaw,tilt))}</div>
- <div class="ghost-actions"><button class="btn dark small" data-act="sizeCancel" aria-label="Cancel">✕</button><button class="btn dark small" data-act="rotReset" ${yaw||tilt?'':'disabled'} aria-label="Normal way up">0°</button><button class="btn green small" data-act="sizeSet" aria-label="Set rotation">✓ Set</button></div>`}
+ <div class="ghost-actions three"><button class="btn dark small" data-act="sizeCancel" aria-label="Cancel">✕</button><button class="btn dark small" data-act="rotReset" ${yaw||tilt?'':'disabled'} aria-label="Normal way up">0°</button><button class="btn green small" data-act="sizeSet" aria-label="Set rotation">✓ Set</button></div>`}
 function rotateBy(yaw:number,tilt:number,reset=false){const c=sizeCell();if(!c)return;const now=cellRot(c);
  const plan=reset?planRotate(blueprint(),c,-now.yaw,-now.tilt,next=>classIssue(next)):planRotate(blueprint(),c,yaw,tilt,next=>classIssue(next));
  if(!plan.next){toast(plan.message);return}
  setCells(plan.next,false);editor?.highlight(sizeCell());syncGhostPanel();toast(plan.message)} // a preview, like Size
 function ghostPanel(){if(editMode==='resize'&&!editor?.pending)return sizePanel();if(editMode==='rotate'&&!editor?.pending)return rotatePanel();const p=editor?.pending;if(!p)return '';const ok=!!p.plan.next,rm=p.mode==='remove',lacking=!ok&&p.plan.message.includes('Shop');
- const row=(axis:'x'|'y'|'z',minus:string,plus:string)=>`<div class="nudge-row ${axis}"><button data-nudge="${axis},-1" aria-label="${axis.toUpperCase()} minus">${minus}</button><b>${axis.toUpperCase()}</b><button data-nudge="${axis},1" aria-label="${axis.toUpperCase()} plus">${plus}</button></div>`;
+ // (aimNudges() fills in which way each button goes, so its arrow always points where the part will move on screen)
+ const row=(axis:'x'|'y'|'z')=>`<div class="nudge-row ${axis}" data-axis-row="${axis}"><button data-nudge="${axis},-1"></button><b>${axis.toUpperCase()}</b><button data-nudge="${axis},1"></button></div>`;
  const label=rm?'✓ Remove':p.mode==='replace'?'✓ Swap':p.mode==='move'?'✓ Move':'✓ Place';
- return `${rm?'':row('x','◀','▶')+row('y','▼','▲')+row('z','↙','↗')}
+ return `${rm?'':row('x')+row('y')+row('z')}
  <div class="ghost-msg ${ok?(rm?'warn':'ok'):'bad'}">${text(p.plan.message)}</div>
  ${lacking&&!sandbox?`<button class="btn yellow small shop-link" data-page="shop">Go to Shop</button>`:''}
  <div class="ghost-actions"><button class="btn dark small" data-act="ghostCancel" aria-label="Cancel">✕</button><button class="btn ${rm?'red':'green'} small" data-act="ghostPlace" ${ok?'':'disabled'}>${label}</button></div>`}
-function syncGhostPanel(){const el=$('ghostPanel');if(el){el.innerHTML=ghostPanel();el.classList.toggle('on',!!editor?.pending||pickPanel())}frameInsets()}
+function syncGhostPanel(){const el=$('ghostPanel');if(el){el.innerHTML=ghostPanel();el.classList.toggle('on',!!editor?.pending||pickPanel());aimNudges()}frameInsets()}
+// ── v0.1.30 (Joshua: "the X is reversed"): the X / Y / Z buttons follow the camera. Each axis has two directions;
+// the one that goes left (or down) on YOUR screen is the left button, and its arrow is turned to the exact way the
+// part will move. An axis pointing straight at you has no direction on screen: its buttons say Near and Far.
+const NUDGE_ARROW='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14M12 5.5 18.5 12 12 18.5" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const nudgeV=new Vector3(),nudgeQ=new Quaternion();
+/** Where +axis points on screen: x right, y up, z toward you (each −1…1). */
+function axisOnScreen(axis:string){nudgeQ.copy(view!.camera.quaternion).invert();return nudgeV.set(+(axis==='x'),+(axis==='y'),+(axis==='z')).applyQuaternion(nudgeQ)}
+function aimNudges(){if(!view)return;for(const row of document.querySelectorAll<HTMLElement>('[data-axis-row]')){
+ const axis=row.dataset.axisRow!,v=axisOnScreen(axis),flat=Math.hypot(v.x,v.y),depth=flat<.3,
+  // which way does the LEFT button go: + or − along the axis?
+  left=depth?(v.z>0?1:-1):(Math.abs(v.x)>=Math.abs(v.y)*.6?(v.x<0?1:-1):(v.y<0?1:-1));
+ for(const [i,b] of [...row.querySelectorAll('button')].entries()){const step=i?-left:left,to=axis+','+step;if(b.dataset.nudge!==to)b.dataset.nudge=to;
+  const turn=depth?'':Math.round(Math.atan2(-v.y*step,v.x*step)*180/Math.PI),look=depth?(i?'far':'near'):'a'+turn;if(b.dataset.look===look)continue;b.dataset.look=look;
+  const says=depth?(i?'away from you':'toward you'):Math.abs(v.x)>=Math.abs(v.y)?(v.x*step>0?'right':'left'):(v.y*step>0?'up':'down');b.setAttribute('aria-label',`Move ${says} (${axis.toUpperCase()})`);
+  if(depth)b.innerHTML=`<small>${i?'Far':'Near'}</small>`;else{if(!b.querySelector('svg'))b.innerHTML=NUDGE_ARROW;(b.firstElementChild as SVGElement).style.transform=`rotate(${turn}deg)`}}}}
+/** The one-block step that best matches a direction on screen (for the arrow keys). */
+function stepToward(sx:number,sy:number,sz:number):[number,number,number]{let best:[number,number,number]=[0,0,0],top=-9;
+ for(const axis of ['x','y','z'])for(const s of [1,-1]){const v=axisOnScreen(axis),d=(v.x*sx+v.y*sy+v.z*sz)*s;if(d>top+1e-6){top=d;best=[axis==='x'?s:0,axis==='y'?s:0,axis==='z'?s:0]}}return best}
 // ── ui: tell the 3D view which edges of the canvas are covered by buttons/panels, so the Workshop and
 // home camera frames the machine in the free space (long builds never sit under a panel) ──
 function frameInsets(){if(!view||!canvas.isConnected)return;const c=canvas.getBoundingClientRect();if(!c.width)return;
@@ -352,6 +374,7 @@ let sizePicker=false;
 let settingsTab:'game'|'saves'|'controls'|'sound'|'stats'|'about'='game';
 /** What's new, newest first (shown in Settings → About). */
 const WHATS_NEW:[string,string[]][]=[
+ ['v0.1.30',['Hills are a normal part of battles: fights rotate between the flat lawn, Muddy Hollow, Mole Mound and Rolling Lawn','Settings → Arena: Mix, Flat lawn or Hills & digging','Stuck on a bump? Your machine now scrapes the dirt away until it breaks free','Machines leaning at a slant get back up instead of freezing','Workshop: the X / Y / Z arrows now point the way the part really moves on your screen, from any angle','Workshop: outlines and ghost parts match the real size, turn and spot of each part','Workshop: a heads-up when a part hangs so low that it drags on the ground; all buttons fit on one row','Fixed: Mini tracked wheels hung in the air, so machines slid on their belly','Fixed: the wind-up key poked into the part above it']],
  ['v0.1.29',['Bulldozer blades bite: get pinned against one and it grinds your machine down, with sparks','A quick bump is still free, so push your rival into the steel and get off it yourself']],
  ['v0.1.28',['Two big toy bulldozers replace the wooden crates at the ends of the arena','After 12 seconds they drive toward each other and push the machines together, so there is nowhere to hide','Rivals know their room is shrinking and push out when a blade is behind them']],
  ['v0.1.27',['Fights are decisive again: hits land the moment two parts touch (many were being missed)','A blow on a weapon now shakes the block that holds it, so machines really come apart','Real sizes: sugar cubes, corks, erasers, toy bricks and rubber bands are their true size, with little toothpick pegs','Fairer rivals early on, and no more waiting around when both batteries are flat']],
@@ -456,7 +479,7 @@ function garage(){const s=buildTotals(blueprint()),c=commander();return `<div cl
   <div class="ghost-panel ${editor?.pending||pickPanel()?'on':''}" id="ghostPanel">${ghostPanel()}</div>
   <div class="build-bar">
    ${editorButtons()}
-   <div class="hint" id="editorHint" aria-live="polite">${ready(blueprint())?text(ready(blueprint())!):editorHint()}</div>
+   <div class="hint${dragWarning()?' warn':''}" id="editorHint" aria-live="polite">${ready(blueprint())?text(ready(blueprint())!):text(dragWarning())||editorHint()}</div>
    <button class="btn green lil test-btn" data-act="test" ${!readyPhysics||!!ready(blueprint())?'disabled':''}>Test drive</button>
   </div>
  </section>
@@ -521,7 +544,7 @@ function settingsModal(){const g=getGraphics(),onOff=(k:string,on:boolean)=>`<se
  <label class="setting">Battle driving<select data-setting="drive"><option value="manual" ${driving()==='manual'?'selected':''}>Manual</option><option value="auto" ${driving()==='auto'?'selected':''}>Auto (AI drives)</option></select></label>
  <label class="setting">Sandbox<small>all parts, no rewards</small>${onOff('sandbox',sandbox)}</label>
  <label class="setting">Collision shapes<small>debug</small>${onOff('collision',collisionDebug.show)}</label>
-  <label class="setting">Hills &amp; digging<small>experimental arena · next match</small>${onOff('hills',hillsEnabled())}</label></div>
+  <label class="setting">Arena<small>next battle</small><select data-setting="arena">${([['mix','Mix (rotates)'],['flat','Flat lawn'],['hills','Hills & digging']] as const).map(([v,l])=>`<option value="${v}" ${getPrefs().arena===v?'selected':''}>${text(l)}</option>`).join('')}</select></label></div>
  <div class="settings-col"><h3>Graphics</h3>
  <label class="setting">Quality<small>${g.quality==='auto'?'adjusts to keep it smooth':'fixed'}</small><select data-setting="quality">${(['auto','low','medium','high'] as const).map(v=>`<option value="${v}" ${g.quality===v?'selected':''}>${v[0].toUpperCase()+v.slice(1)}</option>`).join('')}</select></label>
  <label class="setting">Glass effects<small>blur behind panels</small>${onOff('glass',g.glass)}</label>
@@ -630,7 +653,9 @@ function start(test=false,practiceRun=false){editor?.reset();if(!readyPhysics||!
  held.clear();testDrive=test;lastRewards=null;setAISalt(Date.now()%100000);koShown=false;dmgSeen=new WeakSet();dmgBucket={};// ── ai: pick a named rival from the roster by TROPHIES (sandbox: any rival; test drive: the classic starter) ──
  // Practice: an easy rival at LV 1 for a small, sure coin payout (no trophies at stake).
  rival=null;practice=practiceRun&&!sandbox&&!test;
- if(test)match=new Match(blueprint(),save.levels,1);
+ // v0.1.30: which ground? (a test drive is on the flat lawn unless you asked for hills only)
+ const mode=getPrefs().arena;battleGround=test&&mode==='mix'?FLAT:pickArena(mode,save.battles??0,battleGround,Math.random());
+ if(test)match=new Match(blueprint(),save.levels,1,undefined,undefined,battleGround);
  else{const seed=save.battles+Date.now()%997,me={cells:blueprint(),levels:save.levels};
   // real battles: matchmaking by POWER (±15%) inside your trophy band; sandbox: any rival; practice: an easy one
   rival=sandbox?setupRival(RIVALS[Math.floor(Math.random()*RIVALS.length)],save.trophies,me):practice?setupRival(practiceRival(save.trophies,seed),save.trophies,me,true):matchRival(save.trophies,seed,save.recentRivals,save.lossStreak,me);
@@ -639,7 +664,7 @@ function start(test=false,practiceRun=false){editor?.reset();if(!readyPhysics||!
    for(let k=1;k<=12&&validateClass(rival.cells,'micro');k++)rival=matchRival(save.trophies,seed+k*31,save.recentRivals,save.lossStreak,me);
    if(validateClass(rival.cells,'micro'))rival=setupRival(RIVAL_BY_ID['sugar-rush'],save.trophies,me)}
   rival.playerPower=machinePower(me.cells,me.levels);
-  match=new Match(blueprint(),save.levels,1,rival.cells,rival.levels);setStyle(match.enemy,rival.style)}
+  match=new Match(blueprint(),save.levels,1,rival.cells,rival.levels,battleGround);setStyle(match.enemy,rival.style)}
  // ── end ai ──
  match.auto=driving()==='auto';rewarded=false;dozersShown=false;view.setMatch(match);intro={start:performance.now(),test,key:''};page='arena';render()}
 function leave(to:Page='home'){intro=null;if(match){view?.setMatch(null);match=null}testDrive=false;page=to}
@@ -694,7 +719,7 @@ app.addEventListener('click',e=>{const uc=(e.target as HTMLElement).closest<HTML
  if(d.page){upCard=null;if(page==='arena')leave(d.page as Page);if(page==='garage'){editor?.reset();setSitting(false)}settings=false;page=d.page as Page;render();return}
  if(d.buy)return buy(d.buy as PartId);
  if(d.upgrade)return upgrade(d.upgrade as PartId);
- if(d.select){selection=d.select as PartId;if(!available(selection))toast(`Unlocks at ${fmt(TROPHY_NEED[BY_ID[selection].unlock]??0)} trophies`);setEdit(save.build==='Fixed'?'replace':'place');return}
+ if(d.select){selection=d.select as PartId;if(!available(selection))toast(`Unlocks at ${fmt(TROPHY_NEED[BY_ID[selection].unlock]??0)} trophies`);setEdit(save.build==='Fixed'||editMode==='replace'?'replace':'place');return} // v0.1.30: Replace stays on while you pick the new part
  if(d.category){category=d.category as typeof category;render();return}
  if(d.side){sideTab=d.side as typeof sideTab;render();return}
  if(d.shop){shopTab=d.shop as typeof shopTab;render();return}
@@ -747,7 +772,7 @@ app.addEventListener('change',e=>{const a=e.target as HTMLSelectElement,k=a.data
  else if(k==='glass')setGraphics({glass:a.value==='on'});
  else if(k==='fps')setGraphics({fps:a.value==='on'});
  else if(k==='collision'){collisionDebug.show=a.value==='on';try{localStorage.setItem('crafty-rumble-debug-colliders',a.value)}catch{}}
- else if(k==='hills')setHillsEnabled(a.value==='on'); // ── env: used from the next match ──
+ else if(k==='arena'){if(isArenaMode(a.value))setPref('arena',a.value)} // v0.1.30: used from the next battle
  else if(k==='sandbox'){sandbox=a.value==='on';if(sandbox)sandboxCells=copyCells(save.blueprints[save.build]);undoStack=[];redoStack=[];editor?.reset()} // a different machine: start a fresh undo history
  persist();render()});
 
@@ -779,8 +804,8 @@ app.addEventListener('pointerdown',e=>{const b=(e.target as HTMLElement).closest
  b.setPointerCapture(e.pointerId);held.add(b.dataset.hold!);b.classList.add('held');command()});
 for(const ev of ['pointerup','pointercancel','lostpointercapture'])app.addEventListener(ev,e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-hold]');if(b){held.delete(b.dataset.hold!);b.classList.remove('held');command()}});
 const kmap:Record<string,string>={a:'reverse',arrowleft:'reverse',d:'forward',arrowright:'forward',' ':'tool',shift:'boost'};
-addEventListener('keydown',e=>{if(page==='garage'&&editor?.pending&&!settings){const k=e.key,n:Record<string,[number,number,number]>={ArrowLeft:[-1,0,0],ArrowRight:[1,0,0],ArrowUp:[0,1,0],ArrowDown:[0,-1,0],q:[0,0,-1],e:[0,0,1],Q:[0,0,-1],E:[0,0,1]};
-  if(n[k]){e.preventDefault();editor.nudge(...n[k]);return}if(k==='Enter'){e.preventDefault();editor.confirm();syncGhostPanel();return}if(k==='Escape'){editor.clearPending();return}}});
+addEventListener('keydown',e=>{if(page==='garage'&&editor?.pending&&!settings){const k=e.key,n:Record<string,[number,number,number]>={ArrowLeft:[-1,0,0],ArrowRight:[1,0,0],ArrowUp:[0,1,0],ArrowDown:[0,-1,0],q:[0,0,-1],e:[0,0,1],Q:[0,0,-1],E:[0,0,1]}; // directions on SCREEN (q away, e toward you)
+  if(n[k]&&view){e.preventDefault();editor.nudge(...stepToward(...n[k]));return}if(k==='Enter'){e.preventDefault();editor.confirm();syncGhostPanel();return}if(k==='Escape'){editor.clearPending();return}}});
 addEventListener('keydown',e=>{const c=kmap[e.key.toLowerCase()];if(!c||page!=='arena'||settings)return;e.preventDefault();held.add(c);command()});
 addEventListener('keyup',e=>{const c=kmap[e.key.toLowerCase()];if(c){held.delete(c);command()}});
 addEventListener('blur',()=>{held.clear();command()});
@@ -795,6 +820,8 @@ setInterval(()=>{if(page==='home'&&!settings&&!paletteDrag)render()},60000);
 // Before control starts: "Finding opponent…" → both machines with name + POWER → 3 · 2 · 1 · RUMBLE!
 // The match doesn't tick until it ends (≈3.7 s; a test drive only gets the countdown). Tap to skip.
 let intro:{start:number;test:boolean;key:string}|null=null;
+/** v0.1.30: the ground of the current (or last) battle, see arenas.ts. */
+let battleGround:number|null=null;
 const INTRO={find:.7,vs:2.1,count:.4,end:3.7};
 // QA only: ?debug&introScale=8 plays the intro 8× slower so screenshots can catch each step
 const INTRO_SCALE=/[?&]debug\b/.test(location.search)?Number(new URLSearchParams(location.search).get('introScale'))||1:1;
@@ -806,12 +833,14 @@ function introCard(side:'you'|'rival'){const you=side==='you',m=match!;
  return `<div class="intro-card ${side}"><div class="avatar ${you?'':'rival-av'}" ${col?`style="background:${col}"`:''}>${you?'YOU':rival?text(rival.rival.name.slice(0,3).toUpperCase()):'BOT'}</div><div><b>${text(name)}</b>${style}<span class="power">⚡ POWER <em>${fmt(power)}</em></span></div></div>`}
 // lead (v0.1.11): today's weather for this battle, from the sky agent's Atmosphere
 function weatherChip(){const p=view?.atmosphere?.weather.preset;return p?`<div class="intro-weather">${p.icon} ${text(p.label)}</div>`:''}
+// v0.1.30: the map's name and what's special about it
+const arenaChip=()=>battleGround===null?'':`<div class="intro-arena"><b>${text(arenaName(battleGround))}</b><small>${text(arenaHint(battleGround))}</small></div>`;
 function updateIntro(now:number,dt:number){if(!intro||!match)return;if(match.paused){intro.start+=dt*1000;return}
  let t=(now-intro.start)/1000/INTRO_SCALE;if(intro.test)t+=INTRO.vs;   // test drive: countdown only
  const el=$('intro');if(t>=INTRO.end||!el){intro=null;el?.remove();coach();return}
  let key:string,html:string;
  if(t<INTRO.find){key='find';html=`<div class="intro-find"><i class="spinner"></i>Finding opponent…</div>`}
- else if(t<INTRO.vs){key='vs';html=`<div class="intro-find found">Opponent found!</div><div class="intro-vs">${introCard('you')}<b class="vs lil">VS</b>${introCard('rival')}</div>${weatherChip()}<small class="intro-skip">tap to skip</small>`}
+ else if(t<INTRO.vs){key='vs';html=`<div class="intro-find found">Opponent found!</div><div class="intro-vs">${introCard('you')}<b class="vs lil">VS</b>${introCard('rival')}</div><div class="intro-place">${arenaChip()}${weatherChip()}</div><small class="intro-skip">tap to skip</small>`}
  else{const n=Math.floor((t-INTRO.vs)/INTRO.count);key='c'+n;html=`<div class="count lil ${n>=3?'go':''}">${n>=3?'RUMBLE!':3-n}</div>`}
  if(key!==intro.key){intro.key=key;el.innerHTML=html;if(key[0]==='c')sfx.count(key==='c3')}} // lead v0.1.15: countdown beeps
 app.addEventListener('click',e=>{if(intro&&(e.target as HTMLElement).closest('#intro')){intro.test=false;intro.start=performance.now()-(INTRO.vs+3*INTRO.count)*1000*INTRO_SCALE}});
@@ -855,7 +884,7 @@ function buildGizmo(el:HTMLElement){const NS='http://www.w3.org/2000/svg',mk=<K 
   balls.append(g);gzItems.push({k,pos,g,c,t,line,d:0})}
  el.replaceChildren(gzSvg)}
 function drawGizmo(){const el=$('gizmo');if(!el||!view)return;if(!gzSvg||!el.contains(gzSvg)){buildGizmo(el);gizmoKey=''}
- const key=view.yaw.toFixed(3)+view.pitch.toFixed(3);if(key===gizmoKey)return;gizmoKey=key;
+ const key=view.yaw.toFixed(3)+view.pitch.toFixed(3);if(key===gizmoKey)return;gizmoKey=key;aimNudges(); // the nudge arrows turn with the view too
  gzQ.copy(view.camera.quaternion).invert();const R=30,c=38;
  for(const it of gzItems){const [,,v]=GZ_AXES.find(a=>a[0]===it.k)!;gzV.copy(v).multiplyScalar(it.pos?1:-1).applyQuaternion(gzQ);
   const x=(c+gzV.x*R).toFixed(1),y=(c-gzV.y*R).toFixed(1);it.d=gzV.z;
@@ -922,7 +951,7 @@ async function init(){
    zoom:factor=>{if(view)view.zoom=Math.max(.45,Math.min(2.3,view.zoom*factor))},active:()=>page==='garage'&&!settings});
   view.setBlueprint(blueprint());
   // ── ui: QA hook — open the game with ?debug to read draw calls etc. from the console (window.__cr.view.renderer.info)
-  if(/[?&]debug\b/.test(location.search))(window as unknown as {__cr:unknown}).__cr={view,averageFps,createPart,rotQuat,cellSeat}; // v0.1.24: + part models/seats for cockpit QA
+  if(/[?&]debug\b/.test(location.search))(window as unknown as {__cr:unknown}).__cr={view,averageFps,createPart,rotQuat,cellSeat,editor,cells:blueprint}; // v0.1.24: + part models/seats for cockpit QA
   // ── end ui ──
  }
  catch(e){webGLError='WebGL could not start on this device. Try Safari or Chrome with hardware acceleration.';console.error(e);loading.finish()}
