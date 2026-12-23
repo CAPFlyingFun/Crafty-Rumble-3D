@@ -43,7 +43,8 @@ assert.deepEqual(wearSplit('ram', 'drill'), { target: 0, tool: 1 }, 'toothpicks 
 assert.deepEqual(wearSplit('drill', 'ram'), { target: 1, tool: 0 }, 'a steel drill eats toothpicks');
 assert.deepEqual(wearSplit('drill', 'saw'), { target: 0.5, tool: 0.5 }, 'steel on steel: both wear');
 assert(toughness('sugar') > toughness('wood') && toughness('wood') > toughness('tin'), 'weak materials take more damage');
-assert(materialMass('sugar') > materialMass('cardboard'), 'a real sugar cube outweighs a cardboard one');
+// v0.1.27 real sizes: a 1.6 cm sugar cube is dense, but tiny next to a 3 cm wood block
+  assert.ok(BY_ID.sugar.mass < BY_ID.wood.mass * 0.5 && BY_ID.sugar.mass / 0.176 > BY_ID.cardboard.mass, 'a sugar cube is far lighter than a wood block, but denser than cardboard');
 assert.equal(WEAPONS.ram!.knockback, 3.2, 'ram knockback unchanged');
 for (const id of ['ram', 'drill', 'saw'] as PartId[]) assert.equal(reachOf(id), 0.45, `${id} AI reach = old TOOL_ON_GAP`);
 

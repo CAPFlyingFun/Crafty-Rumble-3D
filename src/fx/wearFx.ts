@@ -198,6 +198,7 @@ export class WearFX {
       box = new T.Box3(),
       kids: PartWear["kids"] = [];
     for (const o of root.children) {
+      if (o.userData.peg) continue; // v0.1.27: the little toothpick pegs don't wear
       if (!(o instanceof T.Mesh || o instanceof T.Group)) continue;
       const kb = new T.Box3();
       o.traverse((m) => {

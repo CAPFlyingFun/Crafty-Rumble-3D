@@ -69,7 +69,7 @@ export const PART_MATERIAL: Record<PartId, { mat: MaterialId; fill: number }> = 
   wedge: { mat: "tinplate", fill: 0.09 }, // a tin truck cab + glass windshield (0.86)
   thimble: { mat: "thimble", fill: 0.22 }, // a solid steel thimble: heavy (2.11)
   canopy: { mat: "abs", fill: 0.35 }, // ABS toy-plane fuselage + clear canopy (0.46)
-  sugar: { mat: "sugar", fill: 1 },
+  sugar: { mat: "sugar", fill: 0.18 }, // v0.1.27: a real 1.6 cm cube is under a fifth of a wood block's volume (was heavier than wood!)
   wood: { mat: "pine", fill: 1 },
   cardboard: { mat: "cardboard", fill: 1 },
   stick: { mat: "birch", fill: 0.5 },
