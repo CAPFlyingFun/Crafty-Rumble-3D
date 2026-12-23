@@ -41,6 +41,26 @@ for (const id of ['sugar-rush', 'pencil-pusher', 'rumble-royale']) {
   m.dispose();
 }
 
+// ── v0.1.29: pinned on a blade = ground down a little; a quick bump is free; nobody else is touched ──
+{
+  const m = new Match(copyCells(STARTER), {}, 1, copyCells(STARTER));
+  m.auto = true;
+  m.strike = () => {}; // weapons off: anything that breaks now is the bulldozers' doing
+  m.crashes = () => { (m as unknown as { events: R.EventQueue }).events.drainContactForceEvents(() => {}); };
+  // your machine backs into its blade and stays there; the rival keeps clear in the middle
+  m.ai = (r) => ({ drive: r === m.player ? (r.x > -m.terrain.half + 2.2 || m.elapsed > CLOSE_START - 3 ? -1 : 0) : r.x > 1 ? -0.5 : 0, tool: false, boost: false });
+  while (m.elapsed < CLOSE_START) m.tick(STEP);
+  assert.equal(m.bladeDamage.size, 0, 'no blade damage before they start moving');
+  while (m.elapsed < CLOSE_START + 0.6) m.tick(STEP);
+  assert.equal(m.bladeDamage.get(m.player) ?? 0, 0, 'the first moment against the steel is free');
+  while (m.elapsed < CLOSE_START + 10) m.tick(STEP);
+  const hurt = m.bladeDamage.get(m.player) ?? 0;
+  assert.ok(hurt > 30 && hurt < 200, `10 s pinned costs a little, not the match: ${hurt.toFixed(0)} HP`);
+  assert.equal(m.bladeDamage.get(m.enemy) ?? 0, 0, 'the rival in the open is not hurt');
+  assert.ok(m.player.remaining > 0.8 && m.player.remaining < 1, `whole machine still at ${(m.player.remaining * 100).toFixed(0)}%`);
+  m.dispose();
+}
+
 // ── the model: behind its blade, on the ground, tracks turning, cheap to draw ──
 const left = new Bulldozer(-1), right = new Bulldozer(1);
 for (const d of [left, right]) d.update(1, 8, 2, () => 0, 1);
@@ -53,4 +73,4 @@ assert.ok(y0 === y1 && x1 < x0, 'pads on the ground slide back as it drives forw
 let draws = 0, tris = 0;
 left.group.traverse((o) => { if (o instanceof T.Mesh) { draws++; const g = o.geometry; tris += ((g.index?.count ?? g.getAttribute('position').count) / 3) * (o instanceof T.InstancedMesh ? o.count : 1); } });
 assert.ok(draws <= 32 && tris < 45000, `phone budget: ${draws} draw calls, ${tris} triangles`);
-console.log(`PASS: bulldozers — wait, close in, hold, back off for tipped machines, no crushing, model ${draws} draws / ${Math.round(tris)} triangles`);
+console.log(`PASS: bulldozers — wait, close in, hold, back off for tipped machines, no crushing, blades grind pinned parts, model ${draws} draws / ${Math.round(tris)} triangles`);

@@ -49,6 +49,15 @@ export const WEAR_BACK = 0.3;
  */
 export const WEAPON_GUARD = 0.5;
 /**
+ * v0.1.29 BULLDOZER BLADES (Joshua: a little damage to anything pinned against them). A machine pressed against
+ * a blade for longer than BLADE_GRACE seconds gets ground down: BLADE_DPS a second in total, shared by the parts
+ * touching the steel (so big machines don't suffer more), landing in bites of BLADE_BITE seconds.
+ * Just bumping it, or being nudged along for a moment, is free.
+ */
+export const BLADE_DPS = 12,
+  BLADE_GRACE = 0.7,
+  BLADE_BITE = 0.5;
+/**
  * v0.1.27 MOUNT SHOCK: a hit on a weapon doesn't stop at the weapon. The push travels down its shaft into the
  * block it's bolted to, so that block takes this share of the hit too (even when the weapon itself is too hard
  * to scratch: a toothpick can't dent a steel fork, but it still rattles the wood holding it).

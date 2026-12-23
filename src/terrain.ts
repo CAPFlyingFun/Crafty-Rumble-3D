@@ -86,7 +86,8 @@ export class Terrain {
   driven = 0;
   dozers: Bulldozer[] = [];
   private walls: R.RigidBody[] = [];
-  private wallColliders: R.Collider[] = [];
+  /** The two blades' collision boxes: [left, right]. */
+  readonly wallColliders: R.Collider[] = [];
   private dozeClock = 0;
   private spill = 0;
   /** The dirt track's top + groove walls (rebuilt only when a scuff changes it). */
